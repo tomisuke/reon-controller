@@ -5,6 +5,8 @@ import {STALE_MS,validDistanceRatio} from './distance-core.js';
 // nearest hardware level; outside the range the endpoint output is kept. Scores are converted to the raw
 // measured gap / video diagonal ratio so that changing the "100 distance" setting keeps the calibration.
 export const CALIBRATION={near:{cm:80,kind:'warm',level:2},far:{cm:160,kind:'cool',level:3},windowMs:3000,minSamples:2,minGap:.02};
+export const RSSI_STALE_MS=2000;
+export const RSSI_CALIBRATION={minSamples:3,minGap:3};
 const signedLevel=p=>p.kind==='warm'?p.level:-p.level;
 export function scoreToRatio(score,fullScale=1){
   if(!Number.isFinite(score)||score<0||score>100)return null;
@@ -18,11 +20,30 @@ export function estimateCm(ratio,c){
 }
 export function calibratedOutput(ratio,c,capabilities={coolLevels:5,warmLevels:4}){
   if(!validCalibration(c)||typeof ratio!=='number'||Number.isNaN(ratio)||ratio<0)return null;
-  const t=Math.min(1,Math.max(0,(ratio-c.near)/(c.far-c.near)));
+  return outputAtPosition((ratio-c.near)/(c.far-c.near),capabilities);
+}
+// Both inputs use 0 for the warm position and 1 for the cool position.
+function outputAtPosition(position,capabilities){
+  const t=Math.min(1,Math.max(0,position));
   const a=signedLevel(CALIBRATION.near),b=signedLevel(CALIBRATION.far),n=Math.round(a+(b-a)*t);
   if(n===0)return {kind:'stop',level:0};
   const kind=n>0?'warm':'cool',limit=Math.max(1,Math.floor(capabilities?.[kind+'Levels']??5));
   return {kind,level:Math.min(Math.abs(n),limit)};
+}
+export function validRssiDbm(value){
+  return Number.isFinite(value)&&value>=-127&&value<=20;
+}
+export function validRssiCalibration(c){
+  return !!c&&validRssiDbm(c.near)&&validRssiDbm(c.far)&&Math.abs(c.far-c.near)>=RSSI_CALIBRATION.minGap;
+}
+export function rssiSample(reading,now=Date.now()){
+  if(reading?.status!=='ready'||!validRssiDbm(reading.rssiDbm)||!Number.isFinite(reading.receivedAt))return null;
+  const age=now-reading.receivedAt;
+  return age>=0&&age<RSSI_STALE_MS?reading.rssiDbm:null;
+}
+export function calibratedRssiOutput(rssi,c,capabilities={coolLevels:5,warmLevels:4}){
+  if(!validRssiDbm(rssi)||!validRssiCalibration(c))return null;
+  return outputAtPosition((rssi-c.near)/(c.far-c.near),capabilities);
 }
 export function freshDistanceReading(reading,now=Date.now()){
   const age=now-Date.parse(reading?.timestamp);

@@ -13,6 +13,9 @@ async function click(id){$(id).click();await settle()}
 async function output(kind,level){w.document.querySelector('[data-output="'+kind+'"][data-level="'+level+'"]').click();await settle()}
 async function change(id,value){const n=$(id);n.checked=value;n.dispatchEvent(new w.Event('change'));await settle()}
 async function distance(score,extra={}){window.dispatchEvent(new w.CustomEvent('reon-distance',{detail:{score,personCount:2,fresh:true,timestamp:new Date(Date.now()).toISOString(),...extra}}));await settle()}
+async function rssi(rssiDbm,status='ready'){
+ window.dispatchEvent(new w.CustomEvent('reon-rssi',{detail:{status,rssiDbm,receivedAt:Date.now()}}));await settle();
+}
 async function advance(ms){now+=ms;for(const[id,t]of [...tasks]){if(t.time<=now){if(t.repeat)t.time=now+t.repeat;else tasks.delete(id);await t.fn();await settle()}}}
 async function calibrate(near=20,far=60){for(const [id,score] of [['distance-calib-near',near],['distance-calib-far',far]]){await distance(score);await click(id);for(let i=0;i<3;i++){await distance(score);await advance(1000)}}}
 // Thermo byte of each mode write: 1 cool, 2 warm, 5/6 stop.
@@ -63,6 +66,21 @@ describe('two REON units',()=>{
   await setup({b:{levels:0}});await connectBoth();
   expect($('cool-levels').children.length).toBe(3);
   w.document.querySelector('[data-target="a"]').click();await settle();expect($('cool-levels').children.length).toBe(5);
+ });
+ test('StickS3 distance takes over both units from camera distance and stops both on signal loss',async()=>{
+  await connectBoth();await calibrate();await distance(20);await change('distance-auto',true);
+  for(const [point,value] of [['near',-60],['far',-80]]){
+   await rssi(value);await click('rssi-calib-'+point);
+   for(let i=0;i<5;i++){await advance(500);await rssi(value);}
+   await advance(500);
+  }
+  await rssi(-80);await change('rssi-auto',true);
+  expect($('distance-auto').checked).toBe(false);
+  expect($('rssi-auto').checked).toBe(true);
+  expect(modes(a).at(-1)).toEqual([1,3]);expect(modes(b).at(-1)).toEqual([1,3]);
+  await rssi(null,'missing');
+  expect($('rssi-auto').checked).toBe(false);
+  expect(modes(a).at(-1)[0]).toBe(THERMO.offCool);expect(modes(b).at(-1)[0]).toBe(THERMO.offCool);
  });
  test('distance link drives every connected unit and continues on the remaining unit after a disconnect',async()=>{
   await connectBoth();await calibrate();await distance(20);await change('distance-auto',true);

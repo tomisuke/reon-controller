@@ -15,6 +15,14 @@ async function change(id,value){const n=$(id);if(n.type==='checkbox')n.checked=v
 async function distance(score,extra={}){window.dispatchEvent(new w.CustomEvent('reon-distance',{detail:{score,personCount:2,fresh:true,timestamp:new Date(Date.now()).toISOString(),...extra}}));await settle()}
 // Records 80cm at score `near` and 160cm at score `far` (fullScale 1): 3 fresh 2-person frames over the 3 s window.
 async function calibrate(near=20,far=60){for(const [id,score] of [['distance-calib-near',near],['distance-calib-far',far]]){await distance(score);await click(id);for(let i=0;i<3;i++){await distance(score);await advance(1000)}}}
+async function rssi(rssiDbm,status='ready'){
+ window.dispatchEvent(new w.CustomEvent('reon-rssi',{detail:{status,rssiDbm,receivedAt:Date.now()}}));await settle();
+}
+async function recordRssiCalibration(point,values){
+ await rssi(values[0]);await click('rssi-calib-'+point);
+ for(const value of values){await advance(500);await rssi(value);}
+ await advance(3000-values.length*500);
+}
 async function advance(ms){now+=ms;for(const[id,t]of [...tasks]){if(t.time<=now){if(t.repeat)t.time=now+t.repeat;else tasks.delete(id);await t.fn();await settle()}}}
 beforeEach(async()=>{
  w=new Window({url:'http://localhost:4173',settings:{disableCSSFileLoading:true,disableJavaScriptFileLoading:true,disableJavaScriptEvaluation:true}});
@@ -28,6 +36,85 @@ beforeEach(async()=>{
 });
 afterEach(async()=>{globalThis.setTimeout=originals.setTimeout;globalThis.clearTimeout=originals.clearTimeout;globalThis.setInterval=originals.setInterval;globalThis.clearInterval=originals.clearInterval;globalThis.fetch=originals.fetch;Date.now=originals.now;await w.happyDOM.abort()});
 describe('controller integration',()=>{
+ test('StickS3 records independent warm and cool positions and sends the mapped output with camera off',async()=>{
+  await calibrate();
+  await click('connect');
+  expect($('distance-enabled').checked).toBe(false);
+  expect($('rssi-calib-near-label').textContent).toBe('温熱2の位置');
+  expect($('rssi-calib-far-label').textContent).toBe('冷却3の位置');
+  expect($('rssi-calib-state').textContent).toBe('未設定');
+  await rssi(-60);await change('rssi-auto',true);
+  expect($('rssi-auto').checked).toBe(false);
+  await recordRssiCalibration('near',[-61,-45,-60,-60,-62]);
+  expect($('rssi-calib-state').textContent).toBe('冷却3が未記録');
+  await recordRssiCalibration('far',[-80,-81,-80,-100,-79]);
+  expect($('rssi-calib-state').textContent).toBe('完了');
+  expect(JSON.parse(localStorage.getItem('reon-rssi-calibration-v1'))).toEqual({near:-60,far:-80});
+  await rssi(-60);await change('rssi-auto',true);
+  expect($('output-status').textContent).toBe('温熱 2');
+  await distance(100,{status:'stopped',fresh:false});
+  expect($('output-status').textContent).toBe('温熱 2');
+  await rssi(-68);expect($('output-status').textContent).toBe('停止');
+  expect($('rssi-auto').checked).toBe(true);
+  await rssi(-80);expect($('output-status').textContent).toBe('冷却 3');
+  await change('distance-auto',true);
+  expect($('distance-auto').checked).toBe(false);
+  expect($('rssi-auto').checked).toBe(true);
+  await distance(28);await change('distance-auto',true);
+  expect($('output-status').textContent).toBe('温熱 1');
+  expect($('distance-auto').checked).toBe(true);
+  expect($('rssi-auto').checked).toBe(false);
+  await rssi(null,'missing');
+  expect($('output-status').textContent).toBe('温熱 1');
+  expect($('distance-calib-state').textContent).toBe('完了');
+  expect($('rssi-calib-state').textContent).toBe('完了');
+  await rssi(-80);await change('rssi-auto',true);
+  expect($('output-status').textContent).toBe('冷却 3');
+  expect($('distance-auto').checked).toBe(false);
+  expect($('rssi-auto').checked).toBe(true);
+  await click('rssi-calib-reset');
+  expect($('output-status').textContent).toBe('停止');
+  expect($('rssi-auto').checked).toBe(false);
+  expect(JSON.parse(localStorage.getItem('reon-distance-calibration-v2')).near).toBe(.2);
+ });
+ test('missing, stale or disconnected RSSI stops output and recovery needs explicit rearming',async()=>{
+  await click('connect');
+  await recordRssiCalibration('near',[-60,-60,-60,-60,-60]);
+  await recordRssiCalibration('far',[-80,-80,-80,-80,-80]);
+  for(const status of ['missing','disconnected','stale']){
+   await rssi(-60);await change('rssi-auto',true);
+   expect($('output-status').textContent).toBe('温熱 2');
+   if(status==='stale')await advance(2000);
+   else await rssi(null,status);
+   expect($('output-status').textContent).toBe('停止');
+   expect($('rssi-auto').checked).toBe(false);
+   const count=hardware.writes.length;
+   await rssi(-80);
+   expect(hardware.writes.length).toBe(count);
+  }
+  await rssi(-60);await change('rssi-auto',true);
+  now+=2000;
+  await rssi(-80);
+  expect($('output-status').textContent).toBe('停止');
+  expect($('rssi-auto').checked).toBe(false);
+ });
+ test('interrupted or indistinguishable RSSI recordings preserve the saved calibration',async()=>{
+  await click('rssi-calib-near');
+  expect($('rssi-calib-message').textContent).toContain('StickS3-B');
+  await recordRssiCalibration('near',[-60,-60,-60,-60,-60]);
+  await recordRssiCalibration('far',[-80,-80,-80,-80,-80]);
+  await recordRssiCalibration('far',[-61,-61,-61,-61,-61]);
+  expect($('rssi-calib-message').textContent).toContain('3 dBm');
+  await click('rssi-calib-near');
+  await rssi(null,'missing');
+  expect($('rssi-calib-message').textContent).toContain('記録を中止');
+  await rssi(-70);await click('rssi-calib-near');
+  await advance(1500);
+  for(let i=0;i<4;i++)await rssi(-70);
+  await advance(1500);
+  expect($('rssi-calib-message').textContent).toContain('記録できませんでした');
+  expect(JSON.parse(localStorage.getItem('reon-rssi-calibration-v1'))).toEqual({near:-60,far:-80});
+ });
  test('distance needs a connected REON, completed calibration and a fresh measurement before arming',async()=>{await distance(20);await change('distance-auto',true);expect($('distance-auto').checked).toBe(false);await click('connect');await distance(20);await change('distance-auto',true);expect($('distance-auto').checked).toBe(false);expect($('toast').textContent).toContain('キャリブレーション');await calibrate();await distance(100,{fresh:false});await change('distance-auto',true);expect($('distance-auto').checked).toBe(false);await distance(20);await change('distance-auto',true);expect($('distance-auto').checked).toBe(true)});
  test('calibrated distance maps 80cm to warm2, 112cm to stop and 160cm to cool3 linearly',async()=>{await click('connect');await calibrate();expect($('distance-calib-state').textContent).toBe('完了');await distance(20);await change('distance-auto',true);const seen=[];for(const s of [20,28,36,44,52,60,90,5]){await distance(s);seen.push($('output-status').textContent)}expect(seen).toEqual(['温熱 2','温熱 1','停止','冷却 1','冷却 2','冷却 3','冷却 3','温熱 2']);expect($('distance-auto').checked).toBe(true);await distance(36);expect($('distance-estimate').textContent).toBe('約 112 cm')});
  test('calibration is stored as a diagonal ratio, so changing the 100-distance setting keeps the mapping',async()=>{await click('connect');await calibrate();const saved=JSON.parse(localStorage.getItem('reon-distance-calibration-v2'));expect(saved.near).toBeCloseTo(.2);expect(saved.far).toBeCloseTo(.6);await distance(40,{fullScale:.5});await change('distance-auto',true);expect($('output-status').textContent).toBe('温熱 2');await distance(100,{fullScale:.6,personCount:2});expect($('output-status').textContent).toBe('冷却 3')});

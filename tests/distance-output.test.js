@@ -1,7 +1,22 @@
 import {test,expect} from 'bun:test';
-import {distanceSample,scoreToRatio,calibratedOutput,calibrationSample,validCalibration,estimateCm,median,CALIBRATION} from '../dist/distance-output.js';
+import {distanceSample,scoreToRatio,calibratedOutput,calibrationSample,validCalibration,estimateCm,median,CALIBRATION,calibratedRssiOutput,rssiSample,validRssiCalibration} from '../dist/distance-output.js';
 const cal={near:.2,far:.6},at=cm=>cal.near+(cm-80)/80*(cal.far-cal.near);
 const label=a=>a.kind==='stop'?'stop':a.kind+a.level;
+test('RSSI uses the same levels with either direction between the recorded positions',()=>{
+  const steps=['warm2','warm2','warm1','stop','cool1','cool2','cool3','cool3'];
+  expect([-50,-60,-64,-68,-72,-76,-80,-90].map(rssi=>label(calibratedRssiOutput(rssi,{near:-60,far:-80})))).toEqual(steps);
+  expect([-90,-80,-76,-72,-68,-64,-60,-50].map(rssi=>label(calibratedRssiOutput(rssi,{near:-80,far:-60})))).toEqual(steps);
+  expect(calibratedRssiOutput(-80,{near:-60,far:-80},{coolLevels:2,warmLevels:1})).toEqual({kind:'cool',level:2});
+  for(const c of [{near:-60,far:null},{near:-60,far:-60},{near:-60,far:-62.5},{near:-130,far:-80}]){
+    expect(validRssiCalibration(c)).toBe(false);
+    expect(calibratedRssiOutput(-60,c)).toBeNull();
+  }
+  const reading={status:'ready',rssiDbm:-60,receivedAt:3000};
+  expect(rssiSample(reading,4999)).toBe(-60);
+  for(const now of [2999,5000])expect(rssiSample(reading,now)).toBeNull();
+  expect(rssiSample({...reading,status:'missing'},3000)).toBeNull();
+  expect(rssiSample({...reading,receivedAt:null},3000)).toBeNull();
+});
 test('calibration points are 80cm warm 2 and 160cm cool 3',()=>{
   expect(CALIBRATION.near).toEqual({cm:80,kind:'warm',level:2});
   expect(CALIBRATION.far).toEqual({cm:160,kind:'cool',level:3});
