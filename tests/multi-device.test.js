@@ -79,6 +79,10 @@ describe('two REON units',()=>{
   expect($('rssi-auto').checked).toBe(true);
   expect(modes(a).at(-1)).toEqual([1,3]);expect(modes(b).at(-1)).toEqual([1,3]);
   await rssi(null,'missing');
+  await advance(14999);
+  expect($('rssi-auto').checked).toBe(true);
+  expect(modes(a).at(-1)).toEqual([1,3]);expect(modes(b).at(-1)).toEqual([1,3]);
+  await advance(1);
   expect($('rssi-auto').checked).toBe(false);
   expect(modes(a).at(-1)[0]).toBe(THERMO.offCool);expect(modes(b).at(-1)[0]).toBe(THERMO.offCool);
  });

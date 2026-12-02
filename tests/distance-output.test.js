@@ -1,5 +1,5 @@
 import {test,expect} from 'bun:test';
-import {distanceSample,scoreToRatio,calibratedOutput,calibrationSample,validCalibration,estimateCm,median,CALIBRATION,calibratedRssiOutput,rssiSample,validRssiCalibration} from '../dist/distance-output.js';
+import {distanceSample,scoreToRatio,calibratedOutput,calibrationSample,validCalibration,estimateCm,median,CALIBRATION,calibratedRssiOutput,rssiSample,validRssiCalibration,validRssiLimit} from '../dist/distance-output.js';
 const cal={near:.2,far:.6},at=cm=>cal.near+(cm-80)/80*(cal.far-cal.near);
 const label=a=>a.kind==='stop'?'stop':a.kind+a.level;
 test('RSSI uses the same levels with either direction between the recorded positions',()=>{
@@ -20,6 +20,20 @@ test('RSSI uses the same levels with either direction between the recorded posit
 test('calibration points are 80cm warm 2 and 160cm cool 3',()=>{
   expect(CALIBRATION.near).toEqual({cm:80,kind:'warm',level:2});
   expect(CALIBRATION.far).toEqual({cm:160,kind:'cool',level:3});
+});
+test('optional RSSI anchors set independent warm 4 and cool 5 thresholds',()=>{
+  const anchors={warmMax:-54,near:-60,far:-80,coolMax:-96};
+  const readings=[-52,-54,-55,-57,-60,-68,-80,-88,-95,-96,-100];
+  const levels=['warm4','warm4','warm3','warm3','warm2','stop','cool3','cool4','cool4','cool5','cool5'];
+  expect(readings.map(value=>label(calibratedRssiOutput(value,anchors)))).toEqual(levels);
+  const reversed=Object.fromEntries(Object.entries(anchors).map(([point,value])=>[point,-150-value]));
+  expect(readings.map(value=>label(calibratedRssiOutput(-150-value,reversed)))).toEqual(levels);
+  expect(calibratedRssiOutput(-96,anchors,{warmLevels:2,coolLevels:3})).toEqual({kind:'cool',level:3});
+  expect(validRssiLimit({...anchors,warmMax:-61},'warmMax')).toBe(false);
+  expect(validRssiLimit({...anchors,coolMax:-81},'coolMax')).toBe(false);
+  expect([-60,-59,-58].map(value=>label(calibratedRssiOutput(value,{...anchors,warmMax:-58})))).toEqual(['warm2','warm3','warm4']);
+  expect(label(calibratedRssiOutput(-100,{...anchors,coolMax:-78}))).toBe('cool3');
+  expect(label(calibratedRssiOutput(-54,{...anchors,coolMax:null}))).toBe('warm4');
 });
 test('80cm is warm 2, 160cm is cool 3 and levels change linearly in between',()=>{
   expect([80,84,96,112,128,144,156,160].map(cm=>label(calibratedOutput(at(cm),cal)))).toEqual(['warm2','warm2','warm1','stop','cool1','cool2','cool3','cool3']);

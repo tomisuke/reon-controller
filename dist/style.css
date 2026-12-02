@@ -35,6 +35,9 @@
 .rssi-card .calib-row small,.rssi-card .calib-row button{font-size:.75rem}
 .rssi-card .calib-point{min-width:76px}
 .rssi-card .calib-row button{padding:7px 9px}
+.rssi-calib-limits{padding:8px 0;border-top:1px solid var(--line)}
+.rssi-calib-limits summary{font-size:.75rem;color:#425f81}
+.rssi-calib-limits .helper{margin:6px 0}
 .rssi-link{margin-top:12px}
 .rssi-target{margin-left:auto;text-align:right}
 .rssi-target strong{color:#425f81;font-size:1.0625rem}

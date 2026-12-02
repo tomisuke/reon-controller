@@ -37,6 +37,12 @@
     <p class="helper">各位置で「記録する」を押し、StickS3を3秒間静止させます。</p>
     <div class="calib-row"><span class="calib-point" id="rssi-calib-near-label">温熱2の位置</span><small id="rssi-calib-near-value">未記録</small><button id="rssi-calib-near" type="button">記録する</button></div>
     <div class="calib-row"><span class="calib-point" id="rssi-calib-far-label">冷却3の位置</span><small id="rssi-calib-far-value">未記録</small><button id="rssi-calib-far" type="button">記録する</button></div>
+    <details class="rssi-calib-limits">
+      <summary>温熱4・冷却5の位置を追加</summary>
+      <p class="helper">温熱2と冷却3を記録したあと、温熱4にしたい近い位置と冷却5にしたい遠い位置を記録できます。区間ごとに出力が変わります。</p>
+      <div class="calib-row"><span class="calib-point">温熱4の位置</span><small id="rssi-calib-warmMax-value">未記録</small><button id="rssi-calib-warmMax" type="button" disabled>記録する</button></div>
+      <div class="calib-row"><span class="calib-point">冷却5の位置</span><small id="rssi-calib-coolMax-value">未記録</small><button id="rssi-calib-coolMax" type="button" disabled>記録する</button></div>
+    </details>
     <div class="calib-foot"><p class="helper" id="rssi-calib-message" role="status"></p><button id="rssi-calib-reset" type="button" class="text-button">リセット</button></div>
   </div>
   <div class="distance-link rssi-link">
@@ -45,7 +51,7 @@
     <div class="rssi-target"><span class="metric-label">対応する出力</span><strong id="rssi-output">—</strong></div>
   </div>
   <p class="helper" id="rssi-link-note"></p>
-  <p class="helper rssi-link-help">信号が途切れると運転を停止し、連動をOFFにします。</p>
+  <p class="helper rssi-link-help">信号が途切れると直前の出力を保持します。最後の受信から15秒で運転を停止します。</p>
 </section>
 <section class="panel distance-panel" id="distance-section" aria-label="人物間の距離"><div class="card-top"><h2><svg><use href="#i-sensor"/></svg>人物間の距離</h2><div class="distance-feature-label"><span>映像計測</span><b id="distance-enabled-label">OFF</b><label class="switch"><input id="distance-enabled" type="checkbox" aria-label="人物間の距離計測 ON/OFF"><span></span></label></div></div><div class="motion-metrics"><div><span class="metric-label">距離スコア</span><strong><span id="reon-distance-value">100</span><small> / 100</small></strong></div><div><span class="metric-label">検出人数</span><strong id="reon-distance-count">0 人</strong></div></div><p class="helper" id="reon-distance-status" role="status">距離計測 OFF · 100</p><div class="distance-link"><div class="toggle-label">REON連動 <label class="switch"><input id="distance-auto" type="checkbox" aria-label="距離でREONの出力を連動"><span></span></label></div><span id="distance-link-status" role="status">連動OFF</span><strong id="distance-output">—</strong></div><p class="helper distance-mapping">80cm → 温熱2 · 112cm前後 → 停止 · 160cm → 冷却3（間は線形、範囲外は端の出力）</p><p class="helper distance-estimate">身体間隔の目安 <b id="distance-estimate">未キャリブレーション</b></p><div class="distance-calibration" id="distance-calibration"><div class="calib-head"><span>キャリブレーション</span><b id="distance-calib-state">未設定</b></div><p class="helper">対象の2人をロックし、身体の最も近い部分どうしの間隔を合わせて記録します（各3秒）。カメラの位置・向き・画角を変えたら記録し直してください。</p><div class="calib-row"><span class="calib-point">① 80cm</span><small id="distance-calib-near-value">未記録</small><button id="distance-calib-near" type="button">記録する</button></div><div class="calib-row"><span class="calib-point">② 160cm</span><small id="distance-calib-far-value">未記録</small><button id="distance-calib-far" type="button">記録する</button></div><div class="calib-foot"><p class="helper" id="distance-calib-message" role="status"></p><button id="distance-calib-reset" type="button" class="text-button">リセット</button></div></div><p class="helper" id="distance-link-note"></p><div class="distance-toolbar"><div class="distance-actions"><button id="distance-expand" aria-expanded="false" disabled>プレビューを拡大</button><button id="distance-fullscreen" disabled>全画面</button></div></div><p class="distance-off-note" id="distance-off-note">ONでカメラ計測。動画ファイルはON後に選択できます。</p><div id="distance-workspace" hidden>
 <div id="distance-widget" class="distance-widget">

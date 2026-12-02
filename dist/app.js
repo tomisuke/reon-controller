@@ -6,7 +6,7 @@ import {bluetoothProblem} from './bluetooth-environment.js';
 import {M5Client} from './m5-client.js';
 import {mountRssiPanel} from './rssi-panel.js';
 import {DEFAULT_MOTION_CONFIG,MOTION_STALE_MS,validateMotionConfig,motionOutput} from './motion.js';
-import {distanceRatioSample,calibratedOutput,calibrationSample,validCalibration,estimateCm,median,CALIBRATION,calibratedRssiOutput,rssiSample,validRssiCalibration,validRssiDbm,RSSI_CALIBRATION} from './distance-output.js';
+import {distanceRatioSample,calibratedOutput,calibrationSample,validCalibration,estimateCm,median,CALIBRATION,calibratedRssiOutput,rssiSample,validRssiCalibration,validRssiDbm,validRssiLimit,RSSI_CALIBRATION,RSSI_LIMITS,RSSI_HOLD_MS} from './distance-output.js';
 const $=id=>document.getElementById(id);
 // Two REON units (A/B). Automations drive every connected unit; manual control drives the selected target.
 const slots=['a','b'].map(id=>({id,label:id.toUpperCase(),client:null,state:null,distanceApplied:null,excluded:false}));
@@ -22,7 +22,9 @@ let distanceCalibration=(()=>{const c=storage.get(CALIBRATION_KEY,null),point=v=
 const RSSI_CALIBRATION_KEY='reon-rssi-calibration-v1';
 const savedRssi=storage.get(RSSI_CALIBRATION_KEY,null);
 let rssiCalibration={near:validRssiDbm(savedRssi?.near)?savedRssi.near:null,far:validRssiDbm(savedRssi?.far)?savedRssi.far:null};
-let rssiReading=null,rssiRecording=null;
+const rssiLimitPoints=Object.keys(RSSI_LIMITS);
+for(const point of rssiLimitPoints)if(validRssiLimit(savedRssi,point))rssiCalibration[point]=savedRssi[point];
+let rssiReading=null,rssiLastValid=null,rssiRecording=null,rssiExpiryTimer;
 let rules=storage.get('reon-glass-rules',DEFAULT_RULES);try{validateRules(rules)}catch{rules=structuredClone(DEFAULT_RULES)}
 let demo=false,kind='cool',level=3,sensorAuto=false,source='tag',reading=null,pending=false;
 let pollController=null,pollTimer=null,pollGeneration=0,demoTimer=null,lastTag=null,toastTimer,lastError=null;
@@ -208,9 +210,20 @@ function motionFresh(sample=motionReading){return !!sample&&Date.now()-sample.ti
 function distanceRatioNow(){return distanceRatioSample(distanceReading,distanceReceivedAt)}
 function activeCalibration(){return validCalibration(distanceCalibration)?distanceCalibration:null}
 const distanceSources=['distance','rssi'];
+function rssiControlSample(){
+  const sample=rssiSample(rssiReading);
+  if(sample!==null||distanceAutoSource!=='rssi')return sample;
+  return rssiSample(rssiLastValid,Date.now(),RSSI_HOLD_MS);
+}
+function scheduleRssiExpiry(){
+  clearTimeout(rssiExpiryTimer);
+  if(distanceAutoSource==='rssi'&&rssiLastValid){
+    rssiExpiryTimer=setTimeout(()=>updateDistanceOutput('rssi'),Math.max(0,rssiLastValid.receivedAt+RSSI_HOLD_MS-Date.now()));
+  }
+}
 function distanceActionFor(mode,capabilities=caps()??demoCaps){
   return mode==='rssi'
-    ? calibratedRssiOutput(rssiSample(rssiReading),rssiCalibration,capabilities)
+    ? calibratedRssiOutput(rssiControlSample(),rssiCalibration,capabilities)
     : calibratedOutput(distanceRatioNow(),distanceCalibration,capabilities);
 }
 function distanceLinkProblem(mode){
@@ -224,23 +237,27 @@ function distanceLinkProblem(mode){
 }
 function disableDistance(){
   distanceAutoSource=null;distanceEpoch++;distanceDirty=false;
+  clearTimeout(rssiExpiryTimer);
   for(const s of [...slots,demoSlot])s.distanceApplied=null;
   for(const mode of distanceSources)$(mode+'-auto').checked=false;
 }
 function renderDistanceLink(){
   const c=caps();
-  const note=c&&(c.coolLevels<CALIBRATION.far.level||c.warmLevels<CALIBRATION.near.level)?`本体の上限に調整：冷却${Math.min(CALIBRATION.far.level,c.coolLevels)} / 温熱${Math.min(CALIBRATION.near.level,c.warmLevels)}`:'';
   for(const mode of distanceSources){
     const active=distanceAutoSource===mode;
+    const warm=mode==='rssi'&&validRssiLimit(rssiCalibration,'warmMax')?RSSI_LIMITS.warmMax.level:CALIBRATION.near.level;
+    const cool=mode==='rssi'&&validRssiLimit(rssiCalibration,'coolMax')?RSSI_LIMITS.coolMax.level:CALIBRATION.far.level;
+    const note=c&&(c.coolLevels<cool||c.warmLevels<warm)?`本体の上限に調整（冷却${Math.min(cool,c.coolLevels)}・温熱${Math.min(warm,c.warmLevels)}）`:'';
     $(mode+'-auto').checked=active;
     $(mode+'-output').textContent=outputLabel(distanceActionFor(mode));
-    const status=$(mode+'-link-status'),label=active?'連動中':'連動OFF';
+    const waiting=active&&mode==='rssi'&&rssiSample(rssiReading)===null&&rssiControlSample()!==null;
+    const status=$(mode+'-link-status'),label=waiting?'信号待ち · 出力保持中':active?'連動中':'連動OFF';
     if(status.textContent!==label)status.textContent=label;
     $(mode+'-link-note').textContent=note;
     renderCalibration(mode);
   }
 }
-const rssiPointLabel={near:'温熱2',far:'冷却3'};
+const rssiPointLabel={near:'温熱2',far:'冷却3',warmMax:'温熱4',coolMax:'冷却5'};
 function renderCalibration(mode){
   const rssi=mode==='rssi',c=rssi?rssiCalibration:distanceCalibration,job=rssi?rssiRecording:calibrating;
   const complete=rssi?validRssiCalibration(c):validCalibration(c);
@@ -248,12 +265,12 @@ function renderCalibration(mode){
     const ratio=distanceRatioNow(),cm=estimateCm(ratio,c);
     $('distance-estimate').textContent=!complete?'未キャリブレーション':ratio===null?'—':ratio===Infinity?'2人未満 · 160cm以上として扱う':`約 ${Math.max(0,Math.round(cm))} cm`;
   }
-  for(const point of ['near','far']){
+  for(const point of rssi?['near','far',...rssiLimitPoints]:['near','far']){
     const value=c[point],recorded=Number.isFinite(value);
     const label=rssi?`${value} dBm`:`記録済み · 対角線の${(value*100).toFixed(1)}%`;
     $(mode+'-calib-'+point+'-value').textContent=job?.point===point?'計測中…':recorded?label:'未記録';
     const button=$(mode+'-calib-'+point);
-    button.disabled=!!job;
+    button.disabled=!!job||(rssi&&rssiLimitPoints.includes(point)&&!complete);
     const action=recorded?'記録し直す':'記録する';
     if(button.textContent!==action)button.textContent=action;
     const position=rssi?rssiPointLabel[point]:`${CALIBRATION[point].cm}cm`;
@@ -286,6 +303,10 @@ function finishCalibration(){
 function startRssiCalibration(point){
   if(rssiRecording)return;
   const message=$('rssi-calib-message');
+  if(rssiLimitPoints.includes(point)&&!validRssiCalibration(rssiCalibration)){
+    message.textContent='先に温熱2・冷却3の位置を記録してください。';
+    return;
+  }
   if(rssiSample(rssiReading)===null){
     message.textContent='StickS3-Bに接続し、RSSIが表示されてから記録してください。';
     return;
@@ -319,14 +340,22 @@ function saveRssiCalibration({point,samples}){
     message.textContent=`${label}の位置は、もう一方の記録とRSSIが近すぎます。RSSIが${RSSI_CALIBRATION.minGap} dBm以上離れる位置や向きで記録してください。`;
     return;
   }
+  const limit=RSSI_LIMITS[point];
+  if(limit&&!validRssiLimit(next,point)){
+    const direction=point==='warmMax'?'近い':'遠い';
+    message.textContent=`${rssiPointLabel[limit.inner]}より${direction}位置で、RSSIが${RSSI_CALIBRATION.limitMinGap} dBm以上離れるよう再記録してください。`;
+    return;
+  }
+  const cleared=rssiLimitPoints.filter(key=>key in next&&!validRssiLimit(next,key));
+  for(const key of cleared)delete next[key];
   rssiCalibration=next;storage.set(RSSI_CALIBRATION_KEY,next);
-  message.textContent=`${label}の位置を ${value} dBm で記録しました（${samples.length}回の中央値）。`+(complete?' キャリブレーション完了。':'');
+  message.textContent=`${label}の位置を ${value} dBm で記録しました（${samples.length}回の中央値）。`
+    +(cleared.length?` ${cleared.map(key=>rssiPointLabel[key]).join('・')}の位置を記録し直してください。`:complete?' キャリブレーション完了。':'');
 }
 $('distance-calib-near').onclick=()=>startCalibration('near');
 $('distance-calib-far').onclick=()=>startCalibration('far');
 $('distance-calib-reset').onclick=()=>{if(calibrating)return;distanceCalibration=emptyCalibration();storage.set(CALIBRATION_KEY,distanceCalibration);$('distance-calib-message').textContent='キャリブレーションを消去しました。';updateDistanceOutput('distance');};
-$('rssi-calib-near').onclick=()=>startRssiCalibration('near');
-$('rssi-calib-far').onclick=()=>startRssiCalibration('far');
+for(const point of Object.keys(rssiPointLabel))$('rssi-calib-'+point).onclick=()=>startRssiCalibration(point);
 $('rssi-calib-reset').onclick=()=>{
   if(rssiRecording)return;
   rssiCalibration={near:null,far:null};storage.set(RSSI_CALIBRATION_KEY,rssiCalibration);
@@ -354,7 +383,8 @@ function updateDistanceOutput(mode=distanceAutoSource){
   if(!mode||mode!==distanceAutoSource)return;
   if(!distanceActionFor(mode)){
     if(mode==='rssi'){
-      const message=distanceLinkProblem(mode);
+      const expired=rssiLastValid&&Date.now()-rssiLastValid.receivedAt>=RSSI_HOLD_MS;
+      const message=expired?'StickS3の信号を15秒間受信できなかったため停止しました':distanceLinkProblem(mode);
       void stop('StickS3連動を停止。'+message);toast(message);
     }else{
       void stop(distanceReading?.targetState==='lost'?'対象を見失ったため停止':activeCalibration()?'距離計測の停止・更新切れで停止':'キャリブレーション未完了で停止');
@@ -379,8 +409,14 @@ window.addEventListener('reon-distance',({detail})=>{
 });
 window.addEventListener('reon-rssi',({detail})=>{
   // A notification can arrive before the pending timeout after the page resumes.
-  if((distanceAutoSource==='rssi'||rssiRecording)&&rssiSample(rssiReading)===null)updateDistanceOutput('rssi');
+  if(distanceAutoSource==='rssi'&&rssiControlSample()===null)updateDistanceOutput('rssi');
+  checkRssiRecording();
   rssiReading=detail;
+  if(detail?.status==='disconnected')rssiLastValid=null;
+  else if(rssiSample(detail)!==null){
+    rssiLastValid=detail;
+    scheduleRssiExpiry();
+  }
   checkRssiRecording();
   if(rssiRecording&&detail.receivedAt>rssiRecording.lastSampleAt){
     rssiRecording.lastSampleAt=detail.receivedAt;
@@ -398,12 +434,12 @@ for(const mode of distanceSources){
     if(mode==='rssi'&&rssiRecording){
       toggle.checked=false;toast('キャリブレーション完了後にREON連動をONにしてください');return;
     }
-    if(!requireConnection()||!distanceActionFor(mode)){
+    if(!requireConnection()||(mode==='rssi'&&rssiSample(rssiReading)===null)||!distanceActionFor(mode)){
       toggle.checked=false;
       if(ready())toast(distanceLinkProblem(mode));
       return;
     }
-    sensorAuto=false;disableMotion();disableDistance();armSlots();distanceAutoSource=mode;render();updateDistanceOutput(mode);
+    sensorAuto=false;disableMotion();disableDistance();armSlots();distanceAutoSource=mode;scheduleRssiExpiry();render();updateDistanceOutput(mode);
   };
 }
 setInterval(updateDistanceOutput,250);

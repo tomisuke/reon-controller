@@ -16,7 +16,7 @@ afterEach(async () => {
   await browser.happyDOM.abort();
 });
 
-test('the Controller receives RSSI without changing the camera reading and clears missing or stale values', async () => {
+test('the Controller clears invalid RSSI and retries a dropped BLE connection within the hold window', async () => {
   browser = new Window({url: 'http://localhost:4173', settings: {
     disableCSSFileLoading: true,
     disableJavaScriptFileLoading: true,
@@ -26,6 +26,16 @@ test('the Controller receives RSSI without changing the camera reading and clear
   browser.document.body.innerHTML = html.split('<body>')[1].split('</body>')[0].replace(/<script[\s\S]*?<\/script>/g, '');
   const timers = new Map();
   const calls = [];
+  let connectFailures = 0;
+  async function settle() {
+    for (let i = 0; i < 30; i++) await Promise.resolve();
+  }
+  async function runTimer(matches) {
+    const [id, timer] = [...timers].find(([, timer]) => matches(timer.ms));
+    timers.delete(id);
+    timer.callback();
+    await settle();
+  }
   const characteristic = new browser.EventTarget();
   characteristic.startNotifications = async () => { calls.push('subscribe'); };
   function notify(line) {
@@ -37,6 +47,10 @@ test('the Controller receives RSSI without changing the camera reading and clear
   device.gatt = {
     connected: false,
     async connect() {
+      if (connectFailures > 0) {
+        connectFailures--;
+        throw new DOMException('Unavailable', 'NetworkError');
+      }
       this.connected = true;
       return this;
     },
@@ -107,9 +121,29 @@ test('the Controller receives RSSI without changing the camera reading and clear
 
   notify('D,46,1.2,-58\n');
   expect(browser.reonRssi.rssiDbm).toBe(-58);
+  connectFailures = 1;
   device.gatt.disconnect();
+  expect(browser.reonRssi).toMatchObject({status: 'reconnecting', rssiDbm: null});
+  expect(button.textContent).toBe('再接続を中止');
+  await settle();
+  await runTimer(ms => ms === 500);
+  expect(browser.reonRssi).toMatchObject({status: 'waiting', rssiDbm: null});
+  expect(calls).toEqual(['subscribe', 'subscribe']);
+  notify('D,47,1.2,-59\n');
+  expect(browser.reonRssi.rssiDbm).toBe(-59);
+
+  connectFailures = 10;
+  device.gatt.disconnect();
+  await settle();
+  await runTimer(ms => ms > 500 && ms <= 15000);
   expect(browser.reonRssi).toMatchObject({status: 'disconnected', rssiDbm: null});
   expect(button.textContent).toBe('Bに接続');
-  notify('D,47,1.2,-58\n');
-  expect(browser.reonRssi.rssiDbm).toBeNull();
+  expect(timers.size).toBe(0);
+
+  connectFailures = 0;
+  await button.onclick();
+  notify('D,48,1.2,-58\n');
+  await button.onclick();
+  expect(browser.reonRssi).toMatchObject({status: 'disconnected', rssiDbm: null});
+  expect(timers.size).toBe(0);
 });
