@@ -7,11 +7,16 @@ import {STALE_MS,validDistanceRatio} from './distance-core.js';
 export const CALIBRATION={near:{cm:80,kind:'warm',level:2},far:{cm:160,kind:'cool',level:3},windowMs:3000,minSamples:2,minGap:.02};
 export const RSSI_STALE_MS=2000;
 export const RSSI_HOLD_MS=15000;
-export const RSSI_CALIBRATION={minSamples:3,minGap:3,limitMinGap:2};
-export const RSSI_LIMITS={
-  warmMax:{inner:'near',direction:-1,level:4},
-  coolMax:{inner:'far',direction:1,level:5},
-};
+export const RSSI_CALIBRATION={minSamples:3,minGap:3};
+export const RSSI_MAX_LEVELS={warm:4,cool:5};
+const RSSI_MIN_DBM=-127,RSSI_MAX_DBM=20;
+const RSSI_BANDS=[
+  {level:RSSI_MAX_LEVELS.warm},
+  {level:2,includeStart:true},
+  {level:0,includeStart:true,includeEnd:true},
+  {level:-3,includeEnd:true},
+  {level:-RSSI_MAX_LEVELS.cool},
+];
 const signedLevel=p=>p.kind==='warm'?p.level:-p.level;
 export function scoreToRatio(score,fullScale=1){
   if(!Number.isFinite(score)||score<0||score>100)return null;
@@ -39,32 +44,53 @@ function outputFromLevel(n,capabilities){
   return {kind,level:Math.min(Math.abs(n),limit)};
 }
 export function validRssiDbm(value){
-  return Number.isFinite(value)&&value>=-127&&value<=20;
+  return Number.isFinite(value)&&value>=RSSI_MIN_DBM&&value<=RSSI_MAX_DBM;
 }
 export function validRssiCalibration(c){
   return !!c&&validRssiDbm(c.near)&&validRssiDbm(c.far)&&Math.abs(c.far-c.near)>=RSSI_CALIBRATION.minGap;
 }
-export function validRssiLimit(c,point){
-  const limit=RSSI_LIMITS[point];
-  return !!limit&&validRssiCalibration(c)&&validRssiDbm(c[point])
-    &&(c[point]-c[limit.inner])*Math.sign(c.far-c.near)*limit.direction>=RSSI_CALIBRATION.limitMinGap;
+export function validRssiThresholds(c,thresholds){
+  if(!validRssiCalibration(c)||!Array.isArray(thresholds)||thresholds.length!==4)return false;
+  const direction=Math.sign(c.far-c.near);
+  for(const [index,value] of thresholds.entries()){
+    if(!validRssiDbm(value)||(index>0&&(value-thresholds[index-1])*direction<=0))return false;
+  }
+  return true;
+}
+export function rssiThresholds(c){
+  if(!validRssiCalibration(c))return null;
+  if(validRssiThresholds(c,c.thresholds))return c.thresholds;
+  // The five band centers are spaced half a calibration span apart.
+  const quarter=(c.far-c.near)/4;
+  const clamp=value=>Math.max(RSSI_MIN_DBM,Math.min(RSSI_MAX_DBM,value));
+  return [clamp(c.near-quarter),c.near+quarter,c.far-quarter,clamp(c.far+quarter)];
+}
+export function rssiOutputRanges(c,capabilities){
+  const thresholds=rssiThresholds(c);
+  if(!thresholds)return [];
+  const decreasing=c.far<c.near;
+  return RSSI_BANDS.map(({level,includeStart=false,includeEnd=false},index)=>{
+    const start=thresholds[index-1]??null,end=thresholds[index]??null;
+    return {
+      action:outputFromLevel(level,capabilities),
+      min:decreasing?end:start,
+      max:decreasing?start:end,
+      includeMin:decreasing?includeEnd:includeStart,
+      includeMax:decreasing?includeStart:includeEnd,
+    };
+  });
 }
 export function rssiSample(reading,now=Date.now(),maxAge=RSSI_STALE_MS){
   if(reading?.status!=='ready'||!validRssiDbm(reading.rssiDbm)||!Number.isFinite(reading.receivedAt))return null;
   const age=now-reading.receivedAt;
   return age>=0&&age<maxAge?reading.rssiDbm:null;
 }
-export function calibratedRssiOutput(rssi,c,capabilities={coolLevels:5,warmLevels:4}){
-  if(!validRssiDbm(rssi)||!validRssiCalibration(c))return null;
-  const position=(rssi-c.near)/(c.far-c.near);
-  const point=position<0?'warmMax':position>1?'coolMax':null;
-  if(point&&validRssiLimit(c,point)){
-    const {inner,direction,level}=RSSI_LIMITS[point];
-    const fraction=Math.min(1,(rssi-c[inner])/(c[point]-c[inner]));
-    const innerLevel=CALIBRATION[inner].level;
-    return outputFromLevel(-direction*Math.floor(innerLevel+(level-innerLevel)*fraction),capabilities);
-  }
-  return outputAtPosition(position,capabilities);
+export function calibratedRssiOutput(rssi,c,capabilities){
+  if(!validRssiDbm(rssi))return null;
+  const range=rssiOutputRanges(c,capabilities).find(({min,max,includeMin,includeMax})=>
+    (min===null||rssi>min||(includeMin&&rssi===min))&&
+    (max===null||rssi<max||(includeMax&&rssi===max)));
+  return range?.action??null;
 }
 export function freshDistanceReading(reading,now=Date.now()){
   const age=now-Date.parse(reading?.timestamp);

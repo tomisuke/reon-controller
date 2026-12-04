@@ -4,10 +4,11 @@ import {readFileSync} from 'node:fs';
 import {mockDevice} from './mock-device.js';
 import {mockM5} from './mock-m5.js';
 import {MOTION_SERVICE} from '../dist/motion.js';
-import {stopFrame,THERMO,CHARACTERISTIC} from '../dist/protocol.js';
+import {manualFrame,stopFrame,THERMO,CHARACTERISTIC} from '../dist/protocol.js';
 let w,hardware,m5Hardware,tasks,now,serial=0,fetchCount;
 const originals={setTimeout:globalThis.setTimeout,clearTimeout:globalThis.clearTimeout,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval,fetch:globalThis.fetch,now:Date.now};
 const $=id=>w.document.getElementById(id);
+const rssiOutputRows=()=>[...$('rssi-output-ranges').querySelectorAll('tr')].map(row=>[...row.cells].map(cell=>cell.textContent));
 async function settle(){for(let i=0;i<150;i++)await Promise.resolve()}
 async function click(id){$(id).click();await settle()}
 async function output(kind,level){w.document.querySelector('[data-output="'+kind+'"][data-level="'+level+'"]').click();await settle()}
@@ -17,6 +18,9 @@ async function distance(score,extra={}){window.dispatchEvent(new w.CustomEvent('
 async function calibrate(near=20,far=60){for(const [id,score] of [['distance-calib-near',near],['distance-calib-far',far]]){await distance(score);await click(id);for(let i=0;i<3;i++){await distance(score);await advance(1000)}}}
 async function rssi(rssiDbm,status='ready'){
  window.dispatchEvent(new w.CustomEvent('reon-rssi',{detail:{status,rssiDbm,receivedAt:Date.now()}}));await settle();
+}
+async function repeatRssi(value,count=8){
+ for(let i=0;i<count;i++){await advance(500);await rssi(value);}
 }
 async function recordRssiCalibration(point,values){
  await rssi(values[0]);await click('rssi-calib-'+point);
@@ -43,20 +47,27 @@ describe('controller integration',()=>{
   expect($('rssi-calib-near-label').textContent).toBe('温熱2の位置');
   expect($('rssi-calib-far-label').textContent).toBe('冷却3の位置');
   expect($('rssi-calib-state').textContent).toBe('未設定');
+  expect($('rssi-output-settings').hidden).toBe(true);
   await rssi(-60);await change('rssi-auto',true);
   expect($('rssi-auto').checked).toBe(false);
   await recordRssiCalibration('near',[-61,-45,-60,-60,-62]);
   expect($('rssi-calib-state').textContent).toBe('冷却3が未記録');
+  expect($('rssi-output-settings').hidden).toBe(true);
   await recordRssiCalibration('far',[-80,-81,-80,-100,-79]);
   expect($('rssi-calib-state').textContent).toBe('完了');
+  expect($('rssi-output-settings').hidden).toBe(false);
+  expect(rssiOutputRows()).toEqual([
+   ['-85 未満','冷却 5'],['-85 以上、-75 未満','冷却 3'],['-75 以上、-65 以下','停止'],
+   ['-65 超、-55 以下','温熱 2'],['-55 超','温熱 4'],
+  ]);
   expect(JSON.parse(localStorage.getItem('reon-rssi-calibration-v1'))).toEqual({near:-60,far:-80});
-  await rssi(-60);await change('rssi-auto',true);
+  await repeatRssi(-60);await change('rssi-auto',true);
   expect($('output-status').textContent).toBe('温熱 2');
   await distance(100,{status:'stopped',fresh:false});
   expect($('output-status').textContent).toBe('温熱 2');
-  await rssi(-68);expect($('output-status').textContent).toBe('停止');
+  await repeatRssi(-68);expect($('output-status').textContent).toBe('停止');
   expect($('rssi-auto').checked).toBe(true);
-  await rssi(-80);expect($('output-status').textContent).toBe('冷却 3');
+  await repeatRssi(-80);expect($('output-status').textContent).toBe('冷却 3');
   await change('distance-auto',true);
   expect($('distance-auto').checked).toBe(false);
   expect($('rssi-auto').checked).toBe(true);
@@ -68,21 +79,104 @@ describe('controller integration',()=>{
   expect($('output-status').textContent).toBe('温熱 1');
   expect($('distance-calib-state').textContent).toBe('完了');
   expect($('rssi-calib-state').textContent).toBe('完了');
-  await rssi(-80);await change('rssi-auto',true);
+  await repeatRssi(-80,3);await change('rssi-auto',true);
   expect($('output-status').textContent).toBe('冷却 3');
   expect($('distance-auto').checked).toBe(false);
   expect($('rssi-auto').checked).toBe(true);
   await click('rssi-calib-reset');
   expect($('output-status').textContent).toBe('停止');
   expect($('rssi-auto').checked).toBe(false);
+  expect($('rssi-output-settings').hidden).toBe(true);
   expect(JSON.parse(localStorage.getItem('reon-distance-calibration-v2')).near).toBe(.2);
+ });
+ test('StickS3 saves and restores editable thresholds and applies them to the current output',async()=>{
+  await recordRssiCalibration('near',[-60,-60,-60]);
+  await recordRssiCalibration('far',[-80,-80,-80]);
+  await click('connect');
+  await repeatRssi(-62);await change('rssi-auto',true);
+  const fields=[...$('rssi-threshold-fields').querySelectorAll('input')];
+  $('rssi-threshold-editor').open=true;
+  expect(fields.map(input=>input.valueAsNumber)).toEqual([-55,-65,-75,-85]);
+  fields[1].value='-60.25';fields[2].value='-72';
+  await repeatRssi(-62);
+  expect(fields[1].value).toBe('-60.25');
+  expect($('output-status').textContent).toBe('温熱 2');
+  await click('rssi-threshold-save');
+  expect(rssiOutputRows()[2][0]).toBe('-72 以上、-60.25 以下');
+  expect($('output-status').textContent).toBe('停止');
+  expect($('rssi-auto').checked).toBe(true);
+  const storageKey='reon-rssi-calibration-v1';
+  const saved={near:-60,far:-80,thresholds:[-55,-60.25,-72,-85]};
+  expect(JSON.parse(localStorage.getItem(storageKey))).toEqual(saved);
+  fields[1].value='-55';
+  await click('rssi-threshold-save');
+  expect($('rssi-threshold-message').textContent).toContain('小さく');
+  fields[1].value='';
+  await click('rssi-threshold-save');
+  expect($('rssi-threshold-message').textContent).toContain('-127〜20');
+  expect(JSON.parse(localStorage.getItem(storageKey))).toEqual(saved);
+  expect($('output-status').textContent).toBe('停止');
+  await click('rssi-threshold-reset');
+  expect($('output-status').textContent).toBe('温熱 2');
+  expect(fields.map(input=>input.valueAsNumber)).toEqual([-55,-65,-75,-85]);
+  expect(JSON.parse(localStorage.getItem(storageKey))).toEqual({near:-60,far:-80});
+ });
+ test('StickS3 preserves the held output when thresholds change during a signal gap',async()=>{
+  await recordRssiCalibration('near',[-60,-60,-60]);
+  await recordRssiCalibration('far',[-80,-80,-80]);
+  await click('connect');
+  await repeatRssi(-62);await change('rssi-auto',true);
+  await rssi(null,'missing');
+  $('rssi-threshold-editor').open=true;
+  $('rssi-threshold-fields').querySelectorAll('input')[1].value='-60';
+  await click('rssi-threshold-save');
+  expect($('output-status').textContent).toBe('温熱 2');
+  await repeatRssi(-62,2);
+  expect($('output-status').textContent).toBe('温熱 2');
+  await repeatRssi(-62,1);
+  expect($('output-status').textContent).toBe('停止');
+  expect($('rssi-auto').checked).toBe(true);
+  await recordRssiCalibration('near',[-64,-64,-64]);
+  expect(JSON.parse(localStorage.getItem('reon-rssi-calibration-v1'))).toEqual({near:-64,far:-80});
+  expect(rssiOutputRows()[2][0]).toBe('-76 以上、-68 以下');
+  expect($('rssi-calib-message').textContent).toContain('自動計算');
+ });
+ test('RSSI rejects a single spike and weights sustained changes by notification timing',async()=>{
+  await click('connect');
+  await recordRssiCalibration('near',[-60,-60,-60,-60,-60]);
+  await recordRssiCalibration('far',[-80,-80,-80,-80,-80]);
+  await rssi(null,'missing');
+  await repeatRssi(-60,2);
+  await change('rssi-auto',true);
+  expect($('rssi-auto').checked).toBe(false);
+  expect($('rssi-smoothed-value').textContent).toBe('—');
+  await repeatRssi(-60,1);
+  await change('rssi-auto',true);
+  expect($('output-status').textContent).toBe('温熱 2');
+  const writes=hardware.writes.length;
+  await repeatRssi(-80,1);
+  await repeatRssi(-60,2);
+  expect($('rssi-smoothed-value').textContent).toBe('-60.0 dBm');
+  expect(hardware.writes.length).toBe(writes);
+  await repeatRssi(-80,1);
+  expect($('rssi-smoothed-value').textContent).toBe('-60.0 dBm');
+  await repeatRssi(-80,1);
+  expect($('rssi-smoothed-value').textContent).toBe('-65.7 dBm');
+  expect($('output-status').textContent).toBe('停止');
+  await advance(250);await rssi(-80);
+  expect($('rssi-smoothed-value').textContent).toBe('-67.9 dBm');
+  expect($('output-status').textContent).toBe('停止');
+  await repeatRssi(-80,2);
+  expect($('output-status').textContent).toBe('停止');
+  await repeatRssi(-80,1);
+  expect($('output-status').textContent).toBe('冷却 3');
  });
  test('RSSI gaps hold the last output, stop at 15 seconds, and never resume after the deadline',async()=>{
   await click('connect');
   await recordRssiCalibration('near',[-60,-60,-60,-60,-60]);
   await recordRssiCalibration('far',[-80,-80,-80,-80,-80]);
   for(const status of ['missing','reconnecting','stale']){
-   await rssi(-60);await change('rssi-auto',true);
+   await repeatRssi(-60);await change('rssi-auto',true);
    expect($('output-status').textContent).toBe('温熱 2');
    if(status==='stale')await advance(2000);
    else await rssi(null,status);
@@ -92,11 +186,15 @@ describe('controller integration',()=>{
    expect($('output-status').textContent).toBe('温熱 2');
    expect($('rssi-auto').checked).toBe(true);
    expect(hardware.writes.length).toBe(count);
-   await rssi(-80);
+   await repeatRssi(-80,2);
+   expect($('rssi-smoothed-value').textContent).toBe('—');
+   expect($('output-status').textContent).toBe('温熱 2');
+   expect(hardware.writes.length).toBe(count);
+   await repeatRssi(-80,1);
    expect($('output-status').textContent).toBe('冷却 3');
    expect($('rssi-link-status').textContent).toBe('連動中');
   }
-  await rssi(-60);
+  await repeatRssi(-60);
   await advance(7000);await rssi(null,'missing');
   await advance(7999);await rssi(null,'missing');
   expect($('output-status').textContent).toBe('温熱 2');
@@ -104,37 +202,40 @@ describe('controller integration',()=>{
   expect($('output-status').textContent).toBe('停止');
   expect($('rssi-auto').checked).toBe(false);
   await rssi(-80);expect($('output-status').textContent).toBe('停止');
-  await rssi(-60);await change('rssi-auto',true);
+  await repeatRssi(-60,4);await change('rssi-auto',true);
+  expect($('rssi-auto').checked).toBe(true);
   now+=15000;
   await rssi(-80);
   expect($('output-status').textContent).toBe('停止');
   expect($('rssi-auto').checked).toBe(false);
-  await rssi(-60);await change('rssi-auto',true);
+  await repeatRssi(-60,4);await change('rssi-auto',true);
+  expect($('rssi-auto').checked).toBe(true);
   await rssi(null,'disconnected');
   expect($('output-status').textContent).toBe('停止');
   expect($('rssi-auto').checked).toBe(false);
   await rssi(-60);await rssi(null,'missing');await change('rssi-auto',true);
   expect($('rssi-auto').checked).toBe(false);
  });
- test('RSSI optional positions are recorded separately and extend the output limits',async()=>{
-  expect($('rssi-calib-warmMax').disabled).toBe(true);
+ test('RSSI reaches both outer levels after recording just the two inner positions',async()=>{
+  expect($('rssi-calibration').querySelectorAll('.calib-row')).toHaveLength(2);
   await recordRssiCalibration('near',[-60,-60,-60]);
   await recordRssiCalibration('far',[-80,-80,-80]);
-  expect($('rssi-calib-warmMax').disabled).toBe(false);
-  await recordRssiCalibration('warmMax',[-54,-54,-54]);
-  await recordRssiCalibration('coolMax',[-96,-96,-96]);
-  expect($('rssi-calib-warmMax-value').textContent).toBe('-54 dBm');
-  expect($('rssi-calib-coolMax-value').textContent).toBe('-96 dBm');
-  await recordRssiCalibration('coolMax',[-81,-81,-81]);
-  expect($('rssi-calib-message').textContent).toContain('冷却3より遠い位置');
-  expect(JSON.parse(localStorage.getItem('reon-rssi-calibration-v1'))).toEqual({near:-60,far:-80,warmMax:-54,coolMax:-96});
-  await click('demo');
-  await rssi(-54);await change('rssi-auto',true);
-  expect($('output-status').textContent).toBe('温熱 4');
-  await rssi(-96);expect($('output-status').textContent).toBe('冷却 5');
-  await recordRssiCalibration('near',[-53,-53,-53]);
-  expect($('rssi-calib-warmMax-value').textContent).toBe('未記録');
-  expect($('rssi-calib-coolMax-value').textContent).toBe('-96 dBm');
+  await click('connect');
+  await repeatRssi(-90);await change('rssi-auto',true);
+  const seen=[$('output-status').textContent];
+  for(const value of [-82,-70,-58,-50]){
+   await repeatRssi(value,18);
+   seen.push($('output-status').textContent);
+   expect($('rssi-auto').checked).toBe(true);
+  }
+  expect(seen).toEqual(['冷却 5','冷却 3','停止','温熱 2','温熱 4']);
+  expect(hardware.writes.filter(write=>write.name==='mode').map(write=>write.frame)).toEqual([
+   [...manualFrame(THERMO.cool,5)],
+   [...manualFrame(THERMO.cool,3)],
+   [...stopFrame(THERMO.cool)],
+   [...manualFrame(THERMO.warm,2)],
+   [...manualFrame(THERMO.warm,4)],
+  ]);
  });
  test('interrupted or indistinguishable RSSI recordings preserve the saved calibration',async()=>{
   await click('rssi-calib-near');

@@ -68,20 +68,28 @@ describe('two REON units',()=>{
   w.document.querySelector('[data-target="a"]').click();await settle();expect($('cool-levels').children.length).toBe(5);
  });
  test('StickS3 distance takes over both units from camera distance and stops both on signal loss',async()=>{
+  await setup({b:{levels:0}});
   await connectBoth();await calibrate();await distance(20);await change('distance-auto',true);
   for(const [point,value] of [['near',-60],['far',-80]]){
    await rssi(value);await click('rssi-calib-'+point);
    for(let i=0;i<5;i++){await advance(500);await rssi(value);}
    await advance(500);
   }
-  await rssi(-80);await change('rssi-auto',true);
+  for(let i=0;i<18;i++){await advance(500);await rssi(-80);}
+  await change('rssi-auto',true);
   expect($('distance-auto').checked).toBe(false);
   expect($('rssi-auto').checked).toBe(true);
   expect(modes(a).at(-1)).toEqual([1,3]);expect(modes(b).at(-1)).toEqual([1,3]);
+  $('rssi-threshold-editor').open=true;
+  $('rssi-threshold-fields').querySelectorAll('input')[3].value='-78';
+  await click('rssi-threshold-save');
+  expect($('rssi-output-ranges').querySelector('tr').cells[1].textContent).toBe('A 冷却 5 / B 冷却 3');
+  expect($('rssi-output').textContent).toBe('A 冷却 5 / B 冷却 3');
+  expect(modes(a).at(-1)).toEqual([1,5]);expect(modes(b).at(-1)).toEqual([1,3]);
   await rssi(null,'missing');
   await advance(14999);
   expect($('rssi-auto').checked).toBe(true);
-  expect(modes(a).at(-1)).toEqual([1,3]);expect(modes(b).at(-1)).toEqual([1,3]);
+  expect(modes(a).at(-1)).toEqual([1,5]);expect(modes(b).at(-1)).toEqual([1,3]);
   await advance(1);
   expect($('rssi-auto').checked).toBe(false);
   expect(modes(a).at(-1)[0]).toBe(THERMO.offCool);expect(modes(b).at(-1)[0]).toBe(THERMO.offCool);

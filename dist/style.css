@@ -35,9 +35,22 @@
 .rssi-card .calib-row small,.rssi-card .calib-row button{font-size:.75rem}
 .rssi-card .calib-point{min-width:76px}
 .rssi-card .calib-row button{padding:7px 9px}
-.rssi-calib-limits{padding:8px 0;border-top:1px solid var(--line)}
-.rssi-calib-limits summary{font-size:.75rem;color:#425f81}
-.rssi-calib-limits .helper{margin:6px 0}
+.rssi-output-settings{margin-top:14px}
+.rssi-output-settings h3{margin:0 0 6px;font-size:.8125rem;font-weight:600}
+.rssi-output-table{width:100%;border-collapse:collapse;font-size:.75rem;font-variant-numeric:tabular-nums}
+.rssi-output-table th,.rssi-output-table td{padding:6px 0;border-bottom:1px solid var(--line);text-align:left}
+.rssi-output-table th{font-weight:600;color:#526479}
+.rssi-output-table :is(th,td):last-child{text-align:right;white-space:nowrap;padding-left:8px}
+#rssi-threshold-editor{margin-top:8px}
+#rssi-threshold-editor summary{font-size:.75rem}
+#rssi-threshold-fields{border:0;padding:0;margin:8px 0 0;min-width:0}
+#rssi-threshold-fields legend{padding:0;color:#526479;font-size:.75rem}
+#rssi-threshold-fields label{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;font-size:.75rem}
+#rssi-threshold-fields input{width:6rem;padding:5px 7px;border:1px solid #dce4ee;border-radius:7px;color:inherit;font-variant-numeric:tabular-nums}
+.rssi-threshold-actions{display:flex;align-items:center;gap:12px;margin-top:8px}
+.rssi-threshold-actions .primary-action{width:auto;margin:0}
+#rssi-threshold-message{margin:5px 0 0}
+#rssi-threshold-message:empty{display:none}
 .rssi-link{margin-top:12px}
 .rssi-target{margin-left:auto;text-align:right}
 .rssi-target strong{color:#425f81;font-size:1.0625rem}

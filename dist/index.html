@@ -29,7 +29,8 @@
     <button type="button" class="connection-button" id="rssi-connect">Bに接続</button>
   </div>
   <div class="rssi-live">
-    <div><span class="metric-label">RSSI（受信信号の強さ）</span><strong id="rssi-value">—</strong></div>
+    <div><span class="metric-label">RSSI（受信値）</span><strong id="rssi-value">—</strong></div>
+    <div><span class="metric-label">RSSI（平滑化）</span><strong id="rssi-smoothed-value">—</strong></div>
     <p id="rssi-status" role="status">未接続</p>
   </div>
   <div class="distance-calibration" id="rssi-calibration">
@@ -37,14 +38,38 @@
     <p class="helper">各位置で「記録する」を押し、StickS3を3秒間静止させます。</p>
     <div class="calib-row"><span class="calib-point" id="rssi-calib-near-label">温熱2の位置</span><small id="rssi-calib-near-value">未記録</small><button id="rssi-calib-near" type="button">記録する</button></div>
     <div class="calib-row"><span class="calib-point" id="rssi-calib-far-label">冷却3の位置</span><small id="rssi-calib-far-value">未記録</small><button id="rssi-calib-far" type="button">記録する</button></div>
-    <details class="rssi-calib-limits">
-      <summary>温熱4・冷却5の位置を追加</summary>
-      <p class="helper">温熱2と冷却3を記録したあと、温熱4にしたい近い位置と冷却5にしたい遠い位置を記録できます。区間ごとに出力が変わります。</p>
-      <div class="calib-row"><span class="calib-point">温熱4の位置</span><small id="rssi-calib-warmMax-value">未記録</small><button id="rssi-calib-warmMax" type="button" disabled>記録する</button></div>
-      <div class="calib-row"><span class="calib-point">冷却5の位置</span><small id="rssi-calib-coolMax-value">未記録</small><button id="rssi-calib-coolMax" type="button" disabled>記録する</button></div>
-    </details>
     <div class="calib-foot"><p class="helper" id="rssi-calib-message" role="status"></p><button id="rssi-calib-reset" type="button" class="text-button">リセット</button></div>
   </div>
+  <section class="rssi-output-settings" id="rssi-output-settings" aria-labelledby="rssi-output-heading" hidden>
+    <h3 id="rssi-output-heading">RSSIと出力の対応</h3>
+    <table class="rssi-output-table">
+      <thead><tr><th scope="col">平滑化RSSI（dBm）</th><th scope="col">出力</th></tr></thead>
+      <tbody id="rssi-output-ranges">
+        <tr><td></td><td></td></tr>
+        <tr><td></td><td></td></tr>
+        <tr><td></td><td></td></tr>
+        <tr><td></td><td></td></tr>
+        <tr><td></td><td></td></tr>
+      </tbody>
+    </table>
+    <details id="rssi-threshold-editor">
+      <summary>境界値を編集</summary>
+      <form id="rssi-threshold-form" novalidate>
+        <fieldset id="rssi-threshold-fields">
+          <legend>切り替え境界（dBm）</legend>
+          <label>温熱4 ⇄ 温熱2 <input type="number" min="-127" max="20" step="any" required></label>
+          <label>温熱2 ⇄ 停止 <input type="number" min="-127" max="20" step="any" required></label>
+          <label>停止 ⇄ 冷却3 <input type="number" min="-127" max="20" step="any" required></label>
+          <label>冷却3 ⇄ 冷却5 <input type="number" min="-127" max="20" step="any" required></label>
+          <div class="rssi-threshold-actions">
+            <button type="submit" class="primary-action" id="rssi-threshold-save">保存</button>
+            <button type="button" class="text-button" id="rssi-threshold-reset">自動計算に戻す</button>
+          </div>
+        </fieldset>
+        <p class="helper" id="rssi-threshold-message" role="status"></p>
+      </form>
+    </details>
+  </section>
   <div class="distance-link rssi-link">
     <div class="toggle-label">REON連動 <label class="switch"><input id="rssi-auto" type="checkbox" aria-label="StickS3の距離でREONの出力を連動"><span></span></label></div>
     <span id="rssi-link-status" role="status">連動OFF</span>
