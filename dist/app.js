@@ -4,9 +4,9 @@ import {actionFrame,outputKey,outputLabel,combinedOutputLabel,commonCapabilities
 import {DEFAULT_RULES,evaluateRules,validateRules,parseReading} from './sensor.js';
 import {bluetoothProblem} from './bluetooth-environment.js';
 import {M5Client} from './m5-client.js';
-import {mountRssiPanel} from './rssi-panel.js';
+import {mountRssiPanel} from './rssi-panel.js?v=20261204-rssi';
 import {DEFAULT_MOTION_CONFIG,MOTION_STALE_MS,validateMotionConfig,motionOutput} from './motion.js';
-import {distanceRatioSample,calibratedOutput,calibrationSample,validCalibration,estimateCm,median,CALIBRATION,calibratedRssiOutput,rssiSample,validRssiCalibration,validRssiDbm,validRssiThresholds,rssiThresholds,rssiOutputRanges,RSSI_CALIBRATION,RSSI_MAX_LEVELS,RSSI_HOLD_MS} from './distance-output.js';
+import {distanceRatioSample,calibratedOutput,calibrationSample,validCalibration,estimateCm,median,CALIBRATION,calibratedRssiOutput,rssiSample,validRssiCalibration,validRssiDbm,validRssiThresholds,rssiThresholds,rssiOutputRanges,RSSI_CALIBRATION,RSSI_MAX_LEVELS,RSSI_HOLD_MS} from './distance-output.js?v=20261204-rssi';
 const $=id=>document.getElementById(id);
 // Two REON units (A/B). Automations drive every connected unit; manual control drives the selected target.
 const slots=['a','b'].map(id=>({id,label:id.toUpperCase(),client:null,state:null,distanceApplied:null,excluded:false}));
@@ -26,7 +26,9 @@ const savedRssi=storage.get(RSSI_CALIBRATION_KEY,null);
 let rssiCalibration={near:validRssiDbm(savedRssi?.near)?savedRssi.near:null,far:validRssiDbm(savedRssi?.far)?savedRssi.far:null};
 if(validRssiThresholds(rssiCalibration,savedRssi?.thresholds))rssiCalibration.thresholds=savedRssi.thresholds;
 const rssiRangeRows=document.querySelectorAll('#rssi-output-ranges tr');
-const rssiThresholdInputs=[...$('rssi-threshold-fields').querySelectorAll('input')];
+// A previously cached page can still have the StickS3 card without the threshold editor.
+const rssiThresholdForm=$('rssi-threshold-form');
+const rssiThresholdInputs=[...(rssiThresholdForm?.querySelectorAll('input')??[])];
 let rssiReading=null,rssiLastValid=null,rssiRecording=null,rssiExpiryTimer;
 let rssiEmaDbm=null,rssiHeldCalibration=null;
 let rules=storage.get('reon-glass-rules',DEFAULT_RULES);try{validateRules(rules)}catch{rules=structuredClone(DEFAULT_RULES)}
@@ -256,7 +258,8 @@ function disableDistance(){
 function renderDistanceLink(){
   const c=caps();
   const filteredRssi=freshFilteredRssi();
-  $('rssi-smoothed-value').textContent=filteredRssi===null?'—':`${filteredRssi.toFixed(1)} dBm`;
+  const smoothedValue=$('rssi-smoothed-value');
+  if(smoothedValue)smoothedValue.textContent=filteredRssi===null?'—':`${filteredRssi.toFixed(1)} dBm`;
   const rssiSlots=distanceAutoSource==='rssi'?linkedSlots():connectedSlots();
   const rssiCaps=commonCapabilities(rssiSlots.map(slot=>slot.state.capabilities));
   renderRssiOutputSettings(rssiSlots);
@@ -288,8 +291,10 @@ function rssiOutputLabel(devices,actionFor){
   return labels.every(label=>label===labels[0])?labels[0]:labels.map((label,index)=>devices[index].label+' '+label).join(' / ');
 }
 function renderRssiOutputSettings(devices){
+  const settings=$('rssi-output-settings');
+  if(!settings)return;
   const ranges=rssiOutputRanges(rssiCalibration);
-  $('rssi-output-settings').hidden=ranges.length===0;
+  settings.hidden=ranges.length===0;
   if(!ranges.length)return;
   const deviceRanges=new Map(devices.map(slot=>[slot,rssiOutputRanges(rssiCalibration,slot.state.capabilities)]));
   ranges.forEach((range,index)=>{
@@ -301,6 +306,7 @@ function renderRssiOutputSettings(devices){
   });
 }
 function syncRssiThresholdInputs(){
+  if(!rssiThresholdForm)return;
   const thresholds=rssiThresholds(rssiCalibration);
   rssiThresholdInputs.forEach((input,index)=>input.value=thresholds?String(thresholds[index]):'');
   $('rssi-threshold-message').textContent='';
@@ -321,7 +327,7 @@ function renderCalibration(mode){
     const ratio=distanceRatioNow(),cm=estimateCm(ratio,c);
     $('distance-estimate').textContent=!complete?'未キャリブレーション':ratio===null?'—':ratio===Infinity?'2人未満 · 160cm以上として扱う':`約 ${Math.max(0,Math.round(cm))} cm`;
   }
-  if(rssi)$('rssi-threshold-fields').disabled=!!job;
+  if(rssi&&rssiThresholdForm)$('rssi-threshold-fields').disabled=!!job;
   for(const point of ['near','far']){
     const value=c[point],recorded=Number.isFinite(value);
     const label=rssi?`${value} dBm`:`記録済み · 対角線の${(value*100).toFixed(1)}%`;
@@ -407,34 +413,36 @@ $('rssi-calib-reset').onclick=()=>{
   if(rssiRecording)return;
   rssiCalibration={near:null,far:null};storage.set(RSSI_CALIBRATION_KEY,rssiCalibration);
   rssiHeldCalibration=null;
-  $('rssi-threshold-editor').open=false;
+  if(rssiThresholdForm)$('rssi-threshold-editor').open=false;
   syncRssiThresholdInputs();
   $('rssi-calib-message').textContent='キャリブレーションを消去しました。';
   updateDistanceOutput('rssi');
 };
-$('rssi-threshold-form').onsubmit=event=>{
-  event.preventDefault();
-  if(rssiRecording||!validRssiCalibration(rssiCalibration))return;
-  const thresholds=rssiThresholdInputs.map(input=>input.valueAsNumber);
-  const invalidIndex=thresholds.findIndex(value=>!validRssiDbm(value));
-  const message=$('rssi-threshold-message');
-  if(invalidIndex!==-1){
-    message.textContent='境界値には -127〜20 dBm の数値を入力してください。';
-    rssiThresholdInputs[invalidIndex].focus();
-    return;
-  }
-  if(!validRssiThresholds(rssiCalibration,thresholds)){
-    const order=rssiCalibration.far<rssiCalibration.near?'小さく':'大きく';
-    message.textContent=`温熱4側から冷却5側に向かって、境界値が順に${order}なるように設定してください。`;
-    return;
-  }
-  setRssiThresholds(thresholds,'境界値を保存しました。');
-};
-$('rssi-threshold-form').oninput=()=>{$('rssi-threshold-message').textContent='';};
-$('rssi-threshold-reset').onclick=()=>{
-  if(rssiRecording||!validRssiCalibration(rssiCalibration))return;
-  setRssiThresholds(null,'キャリブレーションから計算した境界値に戻しました。');
-};
+if(rssiThresholdForm){
+  rssiThresholdForm.onsubmit=event=>{
+    event.preventDefault();
+    if(rssiRecording||!validRssiCalibration(rssiCalibration))return;
+    const thresholds=rssiThresholdInputs.map(input=>input.valueAsNumber);
+    const invalidIndex=thresholds.findIndex(value=>!validRssiDbm(value));
+    const message=$('rssi-threshold-message');
+    if(invalidIndex!==-1){
+      message.textContent='境界値には -127〜20 dBm の数値を入力してください。';
+      rssiThresholdInputs[invalidIndex].focus();
+      return;
+    }
+    if(!validRssiThresholds(rssiCalibration,thresholds)){
+      const order=rssiCalibration.far<rssiCalibration.near?'小さく':'大きく';
+      message.textContent=`温熱4側から冷却5側に向かって、境界値が順に${order}なるように設定してください。`;
+      return;
+    }
+    setRssiThresholds(thresholds,'境界値を保存しました。');
+  };
+  rssiThresholdForm.oninput=()=>{$('rssi-threshold-message').textContent='';};
+  $('rssi-threshold-reset').onclick=()=>{
+    if(rssiRecording||!validRssiCalibration(rssiCalibration))return;
+    setRssiThresholds(null,'キャリブレーションから計算した境界値に戻しました。');
+  };
+}
 // Latest-wins pump: each pass sends the current distance output to every linked unit whose last applied output differs.
 async function pumpDistance(){
   if(distanceSending)return;distanceSending=true;

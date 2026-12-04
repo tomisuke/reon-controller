@@ -1,6 +1,6 @@
 import {bluetoothProblem} from './bluetooth-environment.js';
 import {bluetoothStep as connectionStep, selectBluetoothDevice} from './bluetooth-retry.js';
-import {RSSI_HOLD_MS, RSSI_STALE_MS, validRssiDbm} from './distance-output.js';
+import {RSSI_HOLD_MS, RSSI_STALE_MS, validRssiDbm} from './distance-output.js?v=20261204-rssi';
 
 const UART_SERVICE = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
 const UART_TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
