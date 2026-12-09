@@ -67,25 +67,24 @@ describe('two REON units',()=>{
   expect($('cool-levels').children.length).toBe(3);
   w.document.querySelector('[data-target="a"]').click();await settle();expect($('cool-levels').children.length).toBe(5);
  });
- test('StickS3 distance takes over both units from camera distance and stops both on signal loss',async()=>{
+ test('StickS3 drives both units through three stages with independent capability limits',async()=>{
   await setup({b:{levels:0}});
   await connectBoth();await calibrate();await distance(20);await change('distance-auto',true);
-  for(const [point,value] of [['near',-60],['far',-80]]){
-   await rssi(value);await click('rssi-calib-'+point);
-   for(let i=0;i<5;i++){await advance(500);await rssi(value);}
-   await advance(500);
-  }
-  for(let i=0;i<18;i++){await advance(500);await rssi(-80);}
+  for(let i=0;i<3;i++){await advance(500);await rssi(-33);}
   await change('rssi-auto',true);
   expect($('distance-auto').checked).toBe(false);
   expect($('rssi-auto').checked).toBe(true);
-  expect(modes(a).at(-1)).toEqual([1,3]);expect(modes(b).at(-1)).toEqual([1,3]);
-  $('rssi-threshold-editor').open=true;
-  $('rssi-threshold-fields').querySelectorAll('input')[3].value='-78';
-  await click('rssi-threshold-save');
-  expect($('rssi-output-ranges').querySelector('tr').cells[1].textContent).toBe('A 冷却 5 / B 冷却 3');
+  for(let i=0;i<4;i++){await advance(500);await rssi(-33);}
+  expect($('output-status').textContent).toBe('停止');
+  await advance(500);await rssi(-33);
+  expect(modes(a).at(-1)).toEqual([2,4]);expect(modes(b).at(-1)).toEqual([2,3]);
+  for(let i=0;i<16;i++){await advance(500);await rssi(-53);}
+  const stopWarm=[THERMO.offWarm,stopFrame(THERMO.warm)[4]+1];
+  expect(modes(a).slice(-3)).toEqual([[2,4],stopWarm,[1,5]]);
+  expect(modes(b).slice(-3)).toEqual([[2,3],stopWarm,[1,3]]);
+  const conditions=$('rssi-switch-conditions').querySelectorAll('tr');
+  expect(conditions[3].cells[0].textContent).toBe('停止 → A 冷却 5 / B 冷却 3');
   expect($('rssi-output').textContent).toBe('A 冷却 5 / B 冷却 3');
-  expect(modes(a).at(-1)).toEqual([1,5]);expect(modes(b).at(-1)).toEqual([1,3]);
   await rssi(null,'missing');
   await advance(14999);
   expect($('rssi-auto').checked).toBe(true);

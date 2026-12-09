@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ja"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#f5f7fa"><meta name="description" content="REONの冷却・温熱とセンサーを一画面で操作"><title>REON Controller</title><link rel="icon" href="icon.svg"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="distance-widget.css"></head>
+<html lang="ja"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#f5f7fa"><meta name="description" content="REONの冷却・温熱とセンサーを一画面で操作"><title>REON Controller</title><link rel="icon" href="icon.svg"><link rel="stylesheet" href="style.css?v=20261209-rssi3"><link rel="stylesheet" href="distance-widget.css"></head>
 <body><svg class="icon-library" xmlns="http://www.w3.org/2000/svg"><defs>
 
 <symbol id="i-sensor" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8 8a5.7 5.7 0 0 0 0 8m8-8a5.7 5.7 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></symbol>
@@ -33,37 +33,54 @@
     <div><span class="metric-label">RSSI（平滑化）</span><strong id="rssi-smoothed-value">—</strong></div>
     <p id="rssi-status" role="status">未接続</p>
   </div>
-  <div class="distance-calibration" id="rssi-calibration">
-    <div class="calib-head"><span>位置のキャリブレーション</span><b id="rssi-calib-state">未設定</b></div>
-    <p class="helper">各位置で「記録する」を押し、StickS3を3秒間静止させます。</p>
-    <div class="calib-row"><span class="calib-point" id="rssi-calib-near-label">温熱2の位置</span><small id="rssi-calib-near-value">未記録</small><button id="rssi-calib-near" type="button">記録する</button></div>
-    <div class="calib-row"><span class="calib-point" id="rssi-calib-far-label">冷却3の位置</span><small id="rssi-calib-far-value">未記録</small><button id="rssi-calib-far" type="button">記録する</button></div>
-    <div class="calib-foot"><p class="helper" id="rssi-calib-message" role="status"></p><button id="rssi-calib-reset" type="button" class="text-button">リセット</button></div>
-  </div>
-  <section class="rssi-output-settings" id="rssi-output-settings" aria-labelledby="rssi-output-heading" hidden>
-    <h3 id="rssi-output-heading">RSSIと出力の対応</h3>
+  <details class="rssi-logger" id="rssi-logger">
+    <summary>距離別RSSIログ</summary>
+    <form id="rssi-log-form">
+      <fieldset>
+        <label>実測距離（cm）<input name="distance" type="number" min="1" step="any" required></label>
+        <label>計測時間（秒）<input name="duration" type="number" min="15" max="600" value="60" required></label>
+        <label>計測条件（任意）<input name="condition" type="text" maxlength="120" placeholder="例：通常の向き、着席"></label>
+      </fieldset>
+      <div class="rssi-log-actions">
+        <button class="primary-action" type="submit">計測開始</button>
+        <button class="text-button" id="rssi-log-stop" type="button" disabled>計測終了</button>
+        <button class="text-button" id="rssi-log-download" type="button" disabled>全ログをCSV保存</button>
+      </div>
+    </form>
+    <p class="helper">AとBを所定の距離に置いて静止し、計測を開始してください。再読み込みやタブを閉じる前にCSVを保存してください。</p>
+    <p class="helper" id="rssi-log-status" role="status"></p>
+    <div class="rssi-log-results" id="rssi-log-results" hidden>
+      <table class="rssi-output-table">
+        <thead><tr><th scope="col">距離 / 条件</th><th scope="col">時間 / 件数</th><th scope="col">受信 dBm</th><th scope="col">平滑化 dBm</th></tr></thead>
+        <tbody id="rssi-log-runs"></tbody>
+      </table>
+      <p class="helper">各dBm欄は中央値とP10〜P90（中央80%の範囲）</p>
+    </div>
+  </details>
+  <section class="rssi-output-settings" aria-labelledby="rssi-output-heading">
+    <h3 id="rssi-output-heading">温熱・停止・冷却の切替条件</h3>
     <table class="rssi-output-table">
-      <thead><tr><th scope="col">平滑化RSSI（dBm）</th><th scope="col">出力</th></tr></thead>
-      <tbody id="rssi-output-ranges">
-        <tr><td></td><td></td></tr>
+      <thead><tr><th scope="col">出力の切替</th><th scope="col">平滑化RSSI（dBm）</th></tr></thead>
+      <tbody id="rssi-switch-conditions">
         <tr><td></td><td></td></tr>
         <tr><td></td><td></td></tr>
         <tr><td></td><td></td></tr>
         <tr><td></td><td></td></tr>
       </tbody>
     </table>
+    <p class="helper">条件を2秒間満たすと切り換えます。温熱と冷却の間は停止を経由します。</p>
     <details id="rssi-threshold-editor">
       <summary>境界値を編集</summary>
       <form id="rssi-threshold-form" novalidate>
         <fieldset id="rssi-threshold-fields">
           <legend>切り替え境界（dBm）</legend>
-          <label>温熱4 ⇄ 温熱2 <input type="number" min="-127" max="20" step="any" required></label>
-          <label>温熱2 ⇄ 停止 <input type="number" min="-127" max="20" step="any" required></label>
-          <label>停止 ⇄ 冷却3 <input type="number" min="-127" max="20" step="any" required></label>
-          <label>冷却3 ⇄ 冷却5 <input type="number" min="-127" max="20" step="any" required></label>
+          <label>停止 → 温熱 <input type="number" min="-127" max="20" step="any" required></label>
+          <label>温熱 → 停止 <input type="number" min="-127" max="20" step="any" required></label>
+          <label>冷却 → 停止 <input type="number" min="-127" max="20" step="any" required></label>
+          <label>停止 → 冷却 <input type="number" min="-127" max="20" step="any" required></label>
           <div class="rssi-threshold-actions">
             <button type="submit" class="primary-action" id="rssi-threshold-save">保存</button>
-            <button type="button" class="text-button" id="rssi-threshold-reset">自動計算に戻す</button>
+            <button type="button" class="text-button" id="rssi-threshold-reset">初期値に戻す</button>
           </div>
         </fieldset>
         <p class="helper" id="rssi-threshold-message" role="status"></p>
@@ -73,7 +90,7 @@
   <div class="distance-link rssi-link">
     <div class="toggle-label">REON連動 <label class="switch"><input id="rssi-auto" type="checkbox" aria-label="StickS3の距離でREONの出力を連動"><span></span></label></div>
     <span id="rssi-link-status" role="status">連動OFF</span>
-    <div class="rssi-target"><span class="metric-label">対応する出力</span><strong id="rssi-output">—</strong></div>
+    <div class="rssi-target"><span class="metric-label" id="rssi-output-label">停止時からの判定目安</span><strong id="rssi-output">—</strong></div>
   </div>
   <p class="helper" id="rssi-link-note"></p>
   <p class="helper rssi-link-help">信号が途切れると直前の出力を保持します。最後の受信から15秒で運転を停止します。</p>
@@ -98,4 +115,4 @@
 <dialog id="sensor-dialog"><div class="dialog-header"><div><span class="section-kicker">SENSOR SOURCE</span><h2>外部センサー</h2></div><button class="close-dialog icon-button" aria-label="閉じる">×</button></div><div class="source-tabs"><button data-source="tag" class="selected">REON Pocket Tag</button><button data-source="api">JSON API</button></div><div id="tag-panel"><p class="helper">本体に接続後、Tagのボタンを押して近くに置いてください。</p><button class="primary-action" id="link-tag">Tagを接続</button><p class="helper">Tagの検出にはBluetooth広告の読み取りに対応したブラウザが必要です。</p></div><form id="api-panel" hidden><label class="field">センサーURL<input id="sensor-url" type="url" placeholder="https://sensor.example.com/climate" required></label><label class="field">取得間隔<select id="poll-interval"><option value="1000">1 秒</option><option value="2000">2 秒</option><option value="5000">5 秒</option><option value="10000">10 秒</option></select></label><p class="helper">CORS対応のHTTPS URL。毎回の値を即時反映します。timestampは任意、指定時はISO 8601またはミリ秒です。</p><pre>{ "temperature": 28.5, "humidity": 62 }</pre><button class="primary-action" type="submit">接続して取得</button><button class="secondary-action" id="stop-api" type="button">API接続を解除</button></form><div class="inline-message" id="sensor-message" role="status"></div></dialog>
 <dialog id="rules-dialog"><div class="dialog-header"><div><span class="section-kicker">SENSOR AUTOMATION</span><h2>温度と出力の対応</h2></div><button class="close-dialog icon-button" aria-label="閉じる">×</button></div><p class="helper">温度は昇順。各行は指定温度以下に適用し、最後の行はそれ以上にも適用します。値を受信するたびに出力を更新します。</p><form id="rules-form"><div class="rule-table-head"><span>周囲温度以下</span><span>運転</span><span>レベル</span><span></span></div><div id="rule-rows"></div><button type="button" class="secondary-action" id="add-rule">+ ルールを追加</button><p class="helper">レベルは本体の対応範囲に合わせて反映します。温熱は通常1〜3。センサー更新が30秒途絶えると停止します。ページを開いている間に動作します。</p><div id="rules-error" class="inline-message" role="alert"></div><button class="primary-action" type="submit">保存して反映</button></form></dialog>
 <dialog id="settings-dialog"><div class="dialog-header"><h2>設定・接続情報</h2><button class="close-dialog icon-button" aria-label="閉じる">×</button></div><div class="device-info" id="device-info">デバイス未接続</div><details class="connection-details"><summary>接続診断</summary><pre id="settings-connection-diagnostic">接続履歴はありません</pre><button class="secondary-action" data-copy-diagnostics>詳細をコピー</button></details><div class="setting-row"><span>アニメーションを減らす</span><label class="switch"><input id="reduce-motion" type="checkbox" aria-label="アニメーションを減らす"><span></span></label></div><div class="setting-row"><span>実機に送信せず操作を確認</span><button class="secondary-action" id="demo">デモを試す</button></div><p class="helper">Bluetooth対応ブラウザ・HTTPSが必要です。元実装の検証対象はRNP-P1。Pro Plus実機の互換性は接続して確認してください。</p><a class="license-link" href="LICENSE" target="_blank">rpp-web · MIT License</a></dialog>
-<div id="toast" role="status" aria-live="polite"></div><script type="module" src="app.js?v=20261204-rssi"></script><script type="module" src="distance-panel.js"></script></body></html>
+<div id="toast" role="status" aria-live="polite"></div><script type="module" src="app.js?v=20261209-rssi3"></script><script type="module" src="distance-panel.js"></script></body></html>

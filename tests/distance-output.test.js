@@ -1,50 +1,35 @@
 import {test,expect} from 'bun:test';
-import {distanceSample,scoreToRatio,calibratedOutput,calibrationSample,validCalibration,estimateCm,median,CALIBRATION,calibratedRssiOutput,rssiSample,validRssiCalibration,validRssiThresholds,rssiThresholds} from '../dist/distance-output.js';
+import {distanceSample,distanceRatioSample,scoreToRatio,calibratedOutput,calibrationSample,validCalibration,estimateCm,median,CALIBRATION,nextRssiKind,rssiOutput,rssiSample,validRssiThresholds,RSSI_DEFAULT_THRESHOLDS} from '../dist/distance-output.js';
 const cal={near:.2,far:.6},at=cm=>cal.near+(cm-80)/80*(cal.far-cal.near);
 const label=a=>a.kind==='stop'?'stop':a.kind+a.level;
-test('RSSI centers warm 2 and cool 3 on the recorded positions in either direction',()=>{
-  const readings=[-54.9,-55,-60,-64.9,-65,-70,-75,-75.1,-80,-85,-85.1];
-  const steps=['warm4','warm2','warm2','warm2','stop','stop','stop','cool3','cool3','cool3','cool5'];
-  expect(readings.map(rssi=>label(calibratedRssiOutput(rssi,{near:-60,far:-80})))).toEqual(steps);
-  expect(readings.map(rssi=>label(calibratedRssiOutput(-140-rssi,{near:-80,far:-60})))).toEqual(steps);
+test('RSSI uses inclusive entry, exclusive exit, and always passes through stop',()=>{
+  const next=(value,kind)=>nextRssiKind(value,kind,RSSI_DEFAULT_THRESHOLDS);
+  expect([-34,-35,-35.1,-50.9,-51,-52].map(value=>next(value,'stop'))).toEqual(['warm','warm','stop','stop','cool','cool']);
+  expect([-35,-38,-38.1,-55].map(value=>next(value,'warm'))).toEqual(['warm','warm','stop','stop']);
+  expect([-51,-48,-47.9,-34].map(value=>next(value,'cool'))).toEqual(['cool','cool','stop','stop']);
 });
-test('invalid RSSI calibration or expired samples cannot drive output',()=>{
-  for(const c of [{near:-60,far:null},{near:-60,far:-60},{near:-60,far:-62.5},{near:-130,far:-80}]){
-    expect(validRssiCalibration(c)).toBe(false);
-    expect(calibratedRssiOutput(-60,c)).toBeNull();
+test('RSSI threshold editing requires four ordered values in the supported range',()=>{
+  expect(validRssiThresholds(RSSI_DEFAULT_THRESHOLDS)).toBe(true);
+  expect(nextRssiKind(-36,'stop',[-36.25,-39,-48,-51])).toBe('warm');
+  for(const invalid of [[-38,-38,-48,-51],[-38,-35,-48,-51],[-35,-38,null,-51],[-35,-38,-48,-128],[-35,-38,-48]]){
+    expect(validRssiThresholds(invalid)).toBe(false);
   }
+});
+test('RSSI output uses warm 4 and cool 5 up to the supported device levels',()=>{
+  expect(['warm','stop','cool'].map(kind=>label(rssiOutput(kind)))).toEqual(['warm4','stop','cool5']);
+  const caps={warmLevels:1,coolLevels:2};
+  expect(['warm','stop','cool'].map(kind=>label(rssiOutput(kind,caps)))).toEqual(['warm1','stop','cool2']);
+});
+test('expired RSSI samples and missing values cannot drive output',()=>{
   const reading={status:'ready',rssiDbm:-60,receivedAt:3000};
   expect(rssiSample(reading,4999)).toBe(-60);
   for(const now of [2999,5000])expect(rssiSample(reading,now)).toBeNull();
   expect(rssiSample({...reading,status:'missing'},3000)).toBeNull();
   expect(rssiSample({...reading,receivedAt:null},3000)).toBeNull();
 });
-test('calibration points are 80cm warm 2 and 160cm cool 3',()=>{
+test('camera calibration points are 80cm warm 2 and 160cm cool 3',()=>{
   expect(CALIBRATION.near).toEqual({cm:80,kind:'warm',level:2});
   expect(CALIBRATION.far).toEqual({cm:160,kind:'cool',level:3});
-});
-test('saved RSSI positions use the new thresholds and respect device capabilities',()=>{
-  const anchors={warmMax:-50,near:-60,far:-80,coolMax:-96};
-  const readings=[-54,-59,-70,-81,-86];
-  const levels=['warm4','warm2','stop','cool3','cool5'];
-  expect(readings.map(value=>label(calibratedRssiOutput(value,anchors)))).toEqual(levels);
-  const caps={warmLevels:1,coolLevels:2};
-  expect(readings.map(value=>label(calibratedRssiOutput(value,anchors,caps)))).toEqual(['warm1','warm1','stop','cool2','cool2']);
-});
-test('manual RSSI thresholds drive the same ranges in either calibration direction',()=>{
-  const c={near:-60,far:-80,thresholds:[-52,-63.25,-72.75,-88]};
-  const readings=[-51.9,-52,-63.25,-72.75,-73,-88,-88.1];
-  const expected=['warm4','warm2','stop','stop','cool3','cool3','cool5'];
-  expect(validRssiThresholds(c,c.thresholds)).toBe(true);
-  expect(readings.map(value=>label(calibratedRssiOutput(value,c)))).toEqual(expected);
-  const reverse={near:c.far,far:c.near,thresholds:c.thresholds.map(value=>-140-value)};
-  expect(validRssiThresholds(reverse,reverse.thresholds)).toBe(true);
-  expect(readings.map(value=>label(calibratedRssiOutput(-140-value,reverse)))).toEqual(expected);
-  for(const thresholds of [[-58,-58,-76,-84],[-62,-56,-75,-85],[-55,-65,-75,-128],[-55,null,-75,-85],[-55,-65,-75]]){
-    expect(validRssiThresholds(c,thresholds)).toBe(false);
-    expect(rssiThresholds({...c,thresholds})).toEqual([-55,-65,-75,-85]);
-  }
-  expect(rssiThresholds({near:20,far:-127})).toEqual([20,-16.75,-90.25,-127]);
 });
 test('80cm is warm 2, 160cm is cool 3 and levels change linearly in between',()=>{
   expect([80,84,96,112,128,144,156,160].map(cm=>label(calibratedOutput(at(cm),cal)))).toEqual(['warm2','warm2','warm1','stop','cool1','cool2','cool3','cool3']);
