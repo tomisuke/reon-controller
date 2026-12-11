@@ -26,6 +26,7 @@ node server.js
 - `dist/distance-output.js`: 距離スコアからREONの段階出力へ変換する純粋関数。
 - `dist/reon-fleet.js`: 2台制御の共通処理（本体ごとの送信フレーム、出力表示、共通レベル範囲）。`app.js` は本体A/Bの `ReonClient` を2つ持つ。
 - `dist/motion.js`, `dist/m5-client.js`: M5StickS3の加速度連動。
+- `dist/uwb-panel.js`: iPhone（送信アプリReonUWB）からBLE Notifyで受け取るUWB距離。3段階制御（温熱4・停止・冷却5、2秒継続で切替、欠測時15秒保持、切断で即停止）は `app.js` でStickS3のRSSI連動と同じ仕組みを使う。仕様はREADME「iOS送信アプリとのBLE仕様」。
 - `dist/` はそのまま公開される。ビルド工程はない。パスはサブパス配信でも動くよう相対パスで書く（`/` 始まりにしない）。
 - `.github/workflows/deploy.yml`: `main` へのpushでテスト・ファームウェアビルド・GitHub Pages公開。
 - `tests/`: Bunテスト。`scripts/qa-*.cjs` はPlaywrightを使うブラウザ回帰テスト。

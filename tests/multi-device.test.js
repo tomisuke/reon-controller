@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {mockDevice} from './mock-device.js';
 import {mockM5} from './mock-m5.js';
 import {MOTION_SERVICE} from '../dist/motion.js';
+import {UWB_SERVICE,UWB_DISTANCE} from '../dist/uwb-panel.js';
 import {stopFrame,THERMO} from '../dist/protocol.js';
 let w,a,b,m5Hardware,picks,tasks,now,serial=0;
 const originals={setTimeout:globalThis.setTimeout,clearTimeout:globalThis.clearTimeout,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval,now:Date.now};
@@ -92,6 +93,35 @@ describe('two REON units',()=>{
   await advance(1);
   expect($('rssi-auto').checked).toBe(false);
   expect(modes(a).at(-1)[0]).toBe(THERMO.offCool);expect(modes(b).at(-1)[0]).toBe(THERMO.offCool);
+ });
+ test('iPhone UWB drives both units through three stages and stops both when the iPhone disconnects',async()=>{
+  await setup({b:{levels:0}});
+  await connectBoth();
+  const characteristic=new w.EventTarget();
+  characteristic.startNotifications=async()=>{};
+  const phone=new w.EventTarget();
+  phone.gatt={connected:false,async connect(){this.connected=true;return this},disconnect(){this.connected=false;phone.dispatchEvent(new w.Event('gattserverdisconnected'))},
+   async getPrimaryService(uuid){expect(uuid).toBe(UWB_SERVICE);return {async getCharacteristic(id){expect(id).toBe(UWB_DISTANCE);return characteristic}}}};
+  navigator.bluetooth.requestDevice=async options=>options.filters.some(f=>f.services?.includes(UWB_SERVICE))?phone:a.device;
+  let sequence=1;
+  async function notify(mm){const value=new DataView(new ArrayBuffer(4));value.setUint16(0,sequence++,true);value.setUint16(2,mm,true);characteristic.value=value;characteristic.dispatchEvent(new w.Event('characteristicvaluechanged'));await settle()}
+  async function sustain(mm,count){for(let i=0;i<count;i++){await advance(500);await notify(mm)}}
+  await click('uwb-connect');
+  $('uwb-warm-cm').value='30';$('uwb-cool-cm').value='150';
+  $('uwb-threshold-form').dispatchEvent(new w.Event('submit',{cancelable:true}));
+  await notify(2000);
+  await change('uwb-auto',true);
+  expect($('uwb-auto').checked).toBe(true);
+  await sustain(2000,5);
+  expect(modes(a).at(-1)).toEqual([1,5]);expect(modes(b).at(-1)).toEqual([1,3]);
+  expect($('uwb-output').textContent).toBe('A 冷却 5 / B 冷却 3');
+  await sustain(1000,5);
+  expect(modes(a).at(-1)[0]).toBe(THERMO.offCool);expect(modes(b).at(-1)[0]).toBe(THERMO.offCool);
+  await sustain(200,5);
+  expect(modes(a).at(-1)).toEqual([2,4]);expect(modes(b).at(-1)).toEqual([2,3]);
+  phone.gatt.disconnect();await settle();
+  expect($('uwb-auto').checked).toBe(false);
+  expect(modes(a).at(-1)[0]).toBe(THERMO.offWarm);expect(modes(b).at(-1)[0]).toBe(THERMO.offWarm);
  });
  test('distance link drives every connected unit and continues on the remaining unit after a disconnect',async()=>{
   await connectBoth();await calibrate();await distance(20);await change('distance-auto',true);

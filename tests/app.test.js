@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {mockDevice} from './mock-device.js';
 import {mockM5} from './mock-m5.js';
 import {MOTION_SERVICE} from '../dist/motion.js';
+import {UWB_SERVICE,UWB_DISTANCE} from '../dist/uwb-panel.js';
 import {manualFrame,stopFrame,THERMO,CHARACTERISTIC} from '../dist/protocol.js';
 let w,hardware,m5Hardware,tasks,now,serial=0,fetchCount;
 const originals={setTimeout:globalThis.setTimeout,clearTimeout:globalThis.clearTimeout,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval,fetch:globalThis.fetch,now:Date.now};
@@ -35,6 +36,80 @@ beforeEach(async()=>{
 });
 afterEach(async()=>{globalThis.setTimeout=originals.setTimeout;globalThis.clearTimeout=originals.clearTimeout;globalThis.setInterval=originals.setInterval;globalThis.clearInterval=originals.clearInterval;globalThis.fetch=originals.fetch;Date.now=originals.now;await w.happyDOM.abort()});
 describe('controller integration',()=>{
+ test('iPhone UWB receives mm over BLE, confirms three stages and stops after 15 seconds without distance',async()=>{
+  const characteristic=new w.EventTarget();
+  characteristic.startNotifications=async()=>{};
+  const phone=new w.EventTarget();
+  phone.gatt={
+   connected:false,
+   async connect(){this.connected=true;return this},
+   disconnect(){this.connected=false;phone.dispatchEvent(new w.Event('gattserverdisconnected'))},
+   async getPrimaryService(uuid){
+    expect(uuid).toBe(UWB_SERVICE);
+    return {async getCharacteristic(id){expect(id).toBe(UWB_DISTANCE);return characteristic}};
+   },
+  };
+  navigator.bluetooth.requestDevice=async options=>options.filters.some(filter=>filter.services?.includes(UWB_SERVICE))?phone:hardware.device;
+  let sequence=65534;
+  async function notify(mm,number=sequence++%65536){
+   const value=new DataView(new ArrayBuffer(4));
+   value.setUint16(0,number,true);
+   value.setUint16(2,mm,true);
+   characteristic.value=value;
+   characteristic.dispatchEvent(new w.Event('characteristicvaluechanged'));
+   await settle();
+  }
+  async function sustain(mm,count){
+   for(let i=0;i<count;i++){await advance(500);await notify(mm)}
+  }
+  const frames=()=>hardware.writes.filter(write=>write.name==='mode').map(write=>write.frame);
+
+  await click('connect');
+  await click('uwb-connect');
+  expect($('uwb-status').textContent).toContain('待っています');
+  await notify(220);
+  expect($('uwb-value').textContent).toBe('22.0 cm');
+  await notify(1800,65534);
+  expect($('uwb-value').textContent).toBe('22.0 cm');
+  await change('uwb-auto',true);
+  expect($('uwb-auto').checked).toBe(false);
+  const form=$('uwb-threshold-form');
+  $('uwb-warm-cm').value='22';
+  $('uwb-cool-cm').value='180';
+  form.dispatchEvent(new w.Event('submit',{cancelable:true}));
+  expect(JSON.parse(localStorage.getItem('reon-uwb-thresholds-v1'))).toEqual({warmCm:22,coolCm:180});
+  await change('uwb-auto',true);
+  expect($('uwb-auto').checked).toBe(true);
+  await sustain(220,4);
+  expect(frames().at(-1)).toEqual([...stopFrame(THERMO.cool)]);
+  await sustain(220,1);
+  expect(frames().at(-1)).toEqual([...manualFrame(THERMO.warm,4,false)]);
+  await sustain(1800,3);
+  await notify(65535);
+  expect($('uwb-value').textContent).toBe('—');
+  expect($('uwb-link-status').textContent).toContain('出力保持中');
+  await sustain(1800,4);
+  expect(frames().at(-1)).toEqual([...manualFrame(THERMO.warm,4,false)]);
+  await sustain(1800,1);
+  expect(frames().at(-1)).toEqual([...stopFrame(THERMO.warm)]);
+  await sustain(1800,5);
+  expect(frames().at(-1)).toEqual([...manualFrame(THERMO.cool,5,false)]);
+  await advance(14999);
+  expect($('uwb-auto').checked).toBe(true);
+  await advance(1);
+  expect($('uwb-auto').checked).toBe(false);
+  expect(frames().at(-1)).toEqual([...stopFrame(THERMO.cool)]);
+  await notify(1800);
+  expect($('uwb-auto').checked).toBe(false);
+  await change('uwb-auto',true);
+  await sustain(220,5);
+  expect(frames().at(-1)).toEqual([...manualFrame(THERMO.warm,4,false)]);
+  phone.gatt.disconnect();
+  await settle();
+  expect($('uwb-auto').checked).toBe(false);
+  expect($('uwb-value').textContent).toBe('—');
+  expect(frames().at(-1)).toEqual([...stopFrame(THERMO.warm)]);
+ });
  test('RSSI logger collects multiple distances, retains reception gaps and exports the current filter values',async()=>{
   const form=$('rssi-log-form');
   const [distance,duration,condition]=form.querySelectorAll('input');
