@@ -1,22 +1,39 @@
 import {bluetoothProblem} from './bluetooth-environment.js';
 import {bluetoothStep as connectionStep} from './bluetooth-retry.js';
+import {STOP} from './reon-fleet.js';
 
 export const UWB_SERVICE = '30db3b4e-aae0-4f1e-8884-1f68bdde7b9e';
 export const UWB_DISTANCE = '30db3b4e-aae0-4f1e-8884-1f68bdde7b9f';
 export const UWB_STALE_MS = 2000;
 const MISSING_MM = 0xffff;
 
-export function validUwbThresholds(value) {
+export const UWB_OUTPUTS = new Map([['stop', STOP]]);
+for (const [kind, max] of [['warm', 4], ['cool', 5]]) {
+  for (let level = 1; level <= max; level++) UWB_OUTPUTS.set(`${kind}:${level}`, {kind, level});
+}
+export const UWB_DEFAULT_OUTPUTS = {near: 'warm:4', fromNear: 'stop', fromFar: 'stop', far: 'cool:5'};
+
+export function validUwbSettings(settings) {
   const validCm = cm => Number.isFinite(cm) && cm >= 0 && cm <= 6553.4 && Math.round(cm * 10) / 10 === cm;
-  return !!value && validCm(value.warmCm) && validCm(value.coolCm) && value.warmCm < value.coolCm;
+  return !!settings && validCm(settings.nearCm) && validCm(settings.farCm) && settings.nearCm < settings.farCm &&
+    Object.keys(UWB_DEFAULT_OUTPUTS).every(rule => UWB_OUTPUTS.has(settings.outputs?.[rule]));
 }
 
-export function nextUwbKind(distanceCm, current, {warmCm, coolCm}) {
-  if (current === 'warm') return distanceCm <= warmCm ? 'warm' : 'stop';
-  if (current === 'cool') return distanceCm >= coolCm ? 'cool' : 'stop';
-  if (distanceCm <= warmCm) return 'warm';
-  if (distanceCm >= coolCm) return 'cool';
+export function migrateUwbSettings(legacy) {
+  const settings = {nearCm: legacy?.warmCm, farCm: legacy?.coolCm, outputs: UWB_DEFAULT_OUTPUTS, includeEdges: true};
+  return validUwbSettings(settings) ? settings : null;
+}
+
+export function uwbRule(cm, side, {nearCm, farCm, includeEdges}) {
+  if (cm < nearCm || (includeEdges && cm === nearCm)) return 'near';
+  if (cm > farCm || (includeEdges && cm === farCm)) return 'far';
+  if (side === 'near') return 'fromNear';
+  if (side === 'far') return 'fromFar';
   return 'stop';
+}
+
+export function uwbAction(rule, settings) {
+  return rule === 'stop' ? STOP : UWB_OUTPUTS.get(settings.outputs[rule]);
 }
 
 export function mountUwbPanel(root, onReading) {

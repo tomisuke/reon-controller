@@ -6,7 +6,7 @@ import {bluetoothProblem} from './bluetooth-environment.js';
 import {M5Client} from './m5-client.js';
 import {mountRssiPanel} from './rssi-panel.js?v=20261209-rssi3';
 import {mountRssiLogger} from './rssi-logger.js?v=20261209-rssi3';
-import {mountUwbPanel,nextUwbKind,validUwbThresholds,UWB_STALE_MS} from './uwb-panel.js?v=20261211-uwb1';
+import {mountUwbPanel,migrateUwbSettings,validUwbSettings,uwbRule,uwbAction,UWB_OUTPUTS,UWB_DEFAULT_OUTPUTS,UWB_STALE_MS} from './uwb-panel.js?v=uwb-output-rules';
 import {DEFAULT_MOTION_CONFIG,MOTION_STALE_MS,validateMotionConfig,motionOutput} from './motion.js';
 import {distanceRatioSample,calibratedOutput,calibrationSample,validCalibration,estimateCm,median,CALIBRATION,rssiOutput,nextRssiKind,rssiSample,validRssiDbm,validRssiThresholds,RSSI_DEFAULT_THRESHOLDS,RSSI_MAX_LEVELS,RSSI_SWITCH_MS,RSSI_HOLD_MS} from './distance-output.js?v=20261209-rssi3';
 const $=id=>document.getElementById(id);
@@ -30,10 +30,10 @@ const rssiSwitchRows=document.querySelectorAll('#rssi-switch-conditions tr');
 const rssiThresholdInputs=[...$('rssi-threshold-fields').querySelectorAll('input')];
 let rssiReading=null,rssiLastValid=null,rssiExpiryTimer,rssiEmaDbm=null;
 let rssiOutputKind='stop',rssiPending=null;
-const UWB_THRESHOLDS_KEY='reon-uwb-thresholds-v1';
-const savedUwbThresholds=storage.get(UWB_THRESHOLDS_KEY,null);
-let uwbThresholds=validUwbThresholds(savedUwbThresholds)?savedUwbThresholds:null;
-let uwbReading=null,uwbLastValidAt=null,uwbOutputKind='stop',uwbPending=null,uwbExpiryTimer;
+const UWB_SETTINGS_KEY='reon-uwb-settings-v2';
+const savedUwbSettings=storage.get(UWB_SETTINGS_KEY,null);
+let uwbSettings=validUwbSettings(savedUwbSettings)?savedUwbSettings:migrateUwbSettings(storage.get('reon-uwb-thresholds-v1',null));
+let uwbReading=null,uwbLastValidAt=null,uwbOutput=STOP,uwbSide=null,uwbPending=null,uwbExpiryTimer;
 let rules=storage.get('reon-glass-rules',DEFAULT_RULES);try{validateRules(rules)}catch{rules=structuredClone(DEFAULT_RULES)}
 let demo=false,kind='cool',level=3,sensorAuto=false,source='tag',reading=null,pending=false;
 let pollController=null,pollTimer=null,pollGeneration=0,demoTimer=null,lastTag=null,toastTimer,lastError=null;
@@ -219,7 +219,7 @@ function motionFresh(sample=motionReading){return !!sample&&Date.now()-sample.ti
 function distanceRatioNow(){return distanceRatioSample(distanceReading,distanceReceivedAt)}
 function activeCalibration(){return validCalibration(distanceCalibration)?distanceCalibration:null}
 const distanceSources=['distance','rssi','uwb'];
-const threeStage=mode=>mode==='rssi'||mode==='uwb';
+const perDeviceDistanceOutput=mode=>mode==='rssi'||mode==='uwb';
 const distanceSourceLabels={distance:'距離',rssi:'StickS3',uwb:'iPhone UWB'};
 // Control and display use the same precision so a settled EMA can reach the recorded values.
 const roundedRssi=()=>rssiEmaDbm===null?null:Math.round(rssiEmaDbm*10)/10;
@@ -262,24 +262,33 @@ function scheduleUwbExpiry(){
   }
 }
 function advanceUwbOutput(distanceCm,at){
-  if(distanceAutoSource!=='uwb'||distanceCm===null||(uwbOutputKind==='stop'&&linkedSlots().some(slot=>slot.distanceApplied!==outputKey(STOP)))){
+  if(distanceAutoSource!=='uwb'||distanceCm===null||(uwbOutput===STOP&&linkedSlots().some(slot=>slot.distanceApplied!==outputKey(STOP)))){
     uwbPending=null;
     return;
   }
-  const next=nextUwbKind(distanceCm,uwbOutputKind,uwbThresholds);
-  if(next===uwbOutputKind)uwbPending=null;
-  else if(uwbPending?.kind!==next)uwbPending={kind:next,since:at};
-  else if(at-uwbPending.since>=RSSI_SWITCH_MS){
-    uwbOutputKind=next;
-    uwbPending=null;
+  const rule=uwbRule(distanceCm,uwbSide,uwbSettings);
+  const next=uwbAction(rule,uwbSettings);
+  const side=rule==='near'||rule==='far'?rule:uwbSide;
+  if(next===uwbOutput&&side===uwbSide){uwbPending=null;return;}
+  if(uwbPending?.rule!==rule){uwbPending={rule,since:at};return;}
+  if(at-uwbPending.since<RSSI_SWITCH_MS)return;
+  uwbPending=null;
+  uwbSide=side;
+  if(uwbOutput!==STOP&&next!==STOP&&uwbOutput.kind!==next.kind){
+    uwbOutput=STOP;
+    return;
   }
+  uwbOutput=next;
 }
 function distanceActionFor(mode,capabilities=caps()??demoCaps){
   if(mode==='uwb'){
-    if(!uwbThresholds)return null;
-    if(distanceAutoSource==='uwb')return canHoldUwbOutput()?rssiOutput(uwbOutputKind,capabilities):null;
+    if(!uwbSettings)return null;
     const cm=uwbDistance();
-    return cm===null?null:rssiOutput(nextUwbKind(cm,'stop',uwbThresholds),capabilities);
+    const action=distanceAutoSource==='uwb'
+      ? (canHoldUwbOutput()?uwbOutput:null)
+      : (cm===null?null:uwbAction(uwbRule(cm,null,uwbSettings),uwbSettings));
+    if(!action||action===STOP)return action;
+    return {...action,level:Math.min(action.level,capabilities[action.kind+'Levels'])};
   }
   if(mode!=='rssi')return calibratedOutput(distanceRatioNow(),distanceCalibration,capabilities);
   if(distanceAutoSource==='rssi')return canHoldRssiOutput()?rssiOutput(rssiOutputKind,capabilities):null;
@@ -288,7 +297,7 @@ function distanceActionFor(mode,capabilities=caps()??demoCaps){
 }
 function distanceLinkProblem(mode){
   if(mode==='uwb'){
-    if(!uwbThresholds)return 'iPhone UWBの温熱・冷却の距離を設定してください';
+    if(!uwbSettings)return 'iPhone UWBの切替距離と出力を設定してください';
     return 'iPhoneに接続し、距離が表示されてから連動をONにしてください';
   }
   if(mode==='rssi'){
@@ -304,7 +313,8 @@ function disableDistance(){
   rssiOutputKind='stop';
   rssiPending=null;
   clearTimeout(rssiExpiryTimer);
-  uwbOutputKind='stop';
+  uwbOutput=STOP;
+  uwbSide=null;
   uwbPending=null;
   clearTimeout(uwbExpiryTimer);
   for(const s of [...slots,demoSlot])s.distanceApplied=null;
@@ -315,18 +325,24 @@ function renderDistanceLink(){
   const filteredRssi=freshFilteredRssi();
   const smoothedValue=$('rssi-smoothed-value');
   if(smoothedValue)smoothedValue.textContent=filteredRssi===null?'—':`${filteredRssi.toFixed(1)} dBm`;
-  const rssiSlots=threeStage(distanceAutoSource)?linkedSlots():connectedSlots();
+  const rssiSlots=perDeviceDistanceOutput(distanceAutoSource)?linkedSlots():connectedSlots();
   const rssiCaps=commonCapabilities(rssiSlots.map(slot=>slot.state.capabilities));
   renderRssiOutputSettings(rssiSlots);
   for(const mode of distanceSources){
     const active=distanceAutoSource===mode;
-    const warm=threeStage(mode)?RSSI_MAX_LEVELS.warm:CALIBRATION.near.level;
-    const cool=threeStage(mode)?RSSI_MAX_LEVELS.cool:CALIBRATION.far.level;
-    const limits=threeStage(mode)?rssiCaps:c;
-    const needsLimit=limits&&(limits.coolLevels<cool||limits.warmLevels<warm);
-    const note=needsLimit?(threeStage(mode)?'本体ごとの上限に調整':`本体の上限に調整（冷却${Math.min(cool,limits.coolLevels)}・温熱${Math.min(warm,limits.warmLevels)}）`):'';
+    const perDevice=perDeviceDistanceOutput(mode);
+    const warm=perDevice?RSSI_MAX_LEVELS.warm:CALIBRATION.near.level;
+    const cool=perDevice?RSSI_MAX_LEVELS.cool:CALIBRATION.far.level;
+    const limits=perDevice?rssiCaps:c;
+    const needsLimit=limits&&(mode==='uwb'
+      ? Object.values(uwbSettings?.outputs??{}).some(value=>{
+          const {kind,level}=UWB_OUTPUTS.get(value);
+          return kind!=='stop'&&level>limits[kind+'Levels'];
+        })
+      : limits.coolLevels<cool||limits.warmLevels<warm);
+    const note=needsLimit?(perDevice?'本体ごとの上限に調整':`本体の上限に調整（冷却${Math.min(cool,limits.coolLevels)}・温熱${Math.min(warm,limits.warmLevels)}）`):'';
     $(mode+'-auto').checked=active;
-    $(mode+'-output').textContent=threeStage(mode)&&rssiSlots.length
+    $(mode+'-output').textContent=perDevice&&rssiSlots.length
       ? rssiOutputLabel(rssiSlots,slot=>distanceActionFor(mode,slot.state.capabilities??demoCaps))
       : outputLabel(distanceActionFor(mode));
     const waiting=active&&(mode==='rssi'&&filteredRssi===null&&canHoldRssiOutput()||mode==='uwb'&&uwbDistance()===null&&canHoldUwbOutput());
@@ -523,21 +539,42 @@ function receiveUwb(reading){
   }
   updateDistanceOutput('uwb');
 }
-if(uwbThresholds){
-  $('uwb-warm-cm').value=String(uwbThresholds.warmCm);
-  $('uwb-cool-cm').value=String(uwbThresholds.coolCm);
+const uwbOutputInputs=[...$('uwb-threshold-form').querySelectorAll('[data-uwb-rule]')];
+for(const select of uwbOutputInputs){
+  for(const [value,action] of UWB_OUTPUTS){
+    const option=document.createElement('option');
+    option.value=value;
+    option.textContent=outputLabel(action);
+    select.append(option);
+  }
 }
+function fillUwbSettings({nearCm='',farCm='',outputs}){
+  $('uwb-warm-cm').value=String(nearCm);
+  $('uwb-cool-cm').value=String(farCm);
+  for(const select of uwbOutputInputs)select.value=outputs[select.dataset.uwbRule];
+}
+fillUwbSettings(uwbSettings??{outputs:UWB_DEFAULT_OUTPUTS});
+$('uwb-legacy-note').hidden=!uwbSettings?.includeEdges;
+$('uwb-example').onclick=()=>{
+  fillUwbSettings({nearCm:90,farCm:120,outputs:{near:'warm:4',fromNear:'cool:1',fromFar:'warm:1',far:'cool:5'}});
+  $('uwb-threshold-message').textContent='例を入力しました。適用するには保存してください。';
+};
 $('uwb-threshold-form').onsubmit=event=>{
   event.preventDefault();
-  const thresholds={warmCm:$('uwb-warm-cm').valueAsNumber,coolCm:$('uwb-cool-cm').valueAsNumber};
+  const settings={
+    nearCm:$('uwb-warm-cm').valueAsNumber,
+    farCm:$('uwb-cool-cm').valueAsNumber,
+    outputs:Object.fromEntries(uwbOutputInputs.map(select=>[select.dataset.uwbRule,select.value])),
+  };
   const message=$('uwb-threshold-message');
-  if(!validUwbThresholds(thresholds)){
-    message.textContent='温熱の距離は冷却の距離より小さくしてください。';
+  if(!validUwbSettings(settings)){
+    message.textContent='近い側の境界は遠い側より小さくし、各範囲の出力を選んでください。';
     return;
   }
-  if(distanceAutoSource==='uwb')void stop('UWBの切替距離を変更したため停止');
-  uwbThresholds=thresholds;
-  message.textContent=storage.set(UWB_THRESHOLDS_KEY,thresholds)?'切替距離を保存しました。':'このページで反映しました。ブラウザに保存できませんでした。';
+  if(distanceAutoSource==='uwb')void stop('UWBの連動設定を変更したため停止');
+  uwbSettings=settings;
+  $('uwb-legacy-note').hidden=true;
+  message.textContent=storage.set(UWB_SETTINGS_KEY,settings)?'切替距離と出力を保存しました。':'このページで反映しました。ブラウザに保存できませんでした。';
   updateDistanceOutput('uwb');
 };
 $('uwb-threshold-form').oninput=()=>{$('uwb-threshold-message').textContent='';};

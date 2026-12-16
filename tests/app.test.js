@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {mockDevice} from './mock-device.js';
 import {mockM5} from './mock-m5.js';
 import {MOTION_SERVICE} from '../dist/motion.js';
-import {UWB_SERVICE,UWB_DISTANCE} from '../dist/uwb-panel.js';
+import {UWB_SERVICE,UWB_DISTANCE,migrateUwbSettings,uwbAction,uwbRule} from '../dist/uwb-panel.js';
 import {manualFrame,stopFrame,THERMO,CHARACTERISTIC} from '../dist/protocol.js';
 let w,hardware,m5Hardware,tasks,now,serial=0,fetchCount;
 const originals={setTimeout:globalThis.setTimeout,clearTimeout:globalThis.clearTimeout,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval,fetch:globalThis.fetch,now:Date.now};
@@ -36,6 +36,14 @@ beforeEach(async()=>{
 });
 afterEach(async()=>{globalThis.setTimeout=originals.setTimeout;globalThis.clearTimeout=originals.clearTimeout;globalThis.setInterval=originals.setInterval;globalThis.clearInterval=originals.clearInterval;globalThis.fetch=originals.fetch;Date.now=originals.now;await w.happyDOM.abort()});
 describe('controller integration',()=>{
+ test('saved UWB thresholds keep the old inclusive edges and stopped middle',()=>{
+  const settings=migrateUwbSettings({warmCm:90,coolCm:120});
+  const actionAt=(cm,side)=>uwbAction(uwbRule(cm,side,settings),settings);
+  expect(actionAt(90,null)).toEqual({kind:'warm',level:4});
+  expect(actionAt(120,null)).toEqual({kind:'cool',level:5});
+  expect(actionAt(91,'near')).toEqual({kind:'stop',level:0});
+  expect(actionAt(119,'far')).toEqual({kind:'stop',level:0});
+ });
  test('iPhone UWB receives mm over BLE, confirms three stages and stops after 15 seconds without distance',async()=>{
   const characteristic=new w.EventTarget();
   characteristic.startNotifications=async()=>{};
@@ -74,10 +82,12 @@ describe('controller integration',()=>{
   await change('uwb-auto',true);
   expect($('uwb-auto').checked).toBe(false);
   const form=$('uwb-threshold-form');
-  $('uwb-warm-cm').value='22';
-  $('uwb-cool-cm').value='180';
+  $('uwb-warm-cm').value='22.1';
+  $('uwb-cool-cm').value='179.9';
   form.dispatchEvent(new w.Event('submit',{cancelable:true}));
-  expect(JSON.parse(localStorage.getItem('reon-uwb-thresholds-v1'))).toEqual({warmCm:22,coolCm:180});
+  expect(JSON.parse(localStorage.getItem('reon-uwb-settings-v2'))).toEqual({
+   nearCm:22.1,farCm:179.9,outputs:{near:'warm:4',fromNear:'stop',fromFar:'stop',far:'cool:5'},
+  });
   await change('uwb-auto',true);
   expect($('uwb-auto').checked).toBe(true);
   await sustain(220,4);
@@ -104,6 +114,32 @@ describe('controller integration',()=>{
   await change('uwb-auto',true);
   await sustain(220,5);
   expect(frames().at(-1)).toEqual([...manualFrame(THERMO.warm,4,false)]);
+
+  await click('uwb-example');
+  expect($('uwb-auto').checked).toBe(true);
+  form.dispatchEvent(new w.Event('submit',{cancelable:true}));
+  await settle();
+  expect($('uwb-auto').checked).toBe(false);
+  expect(frames().at(-1)).toEqual([...stopFrame(THERMO.warm)]);
+  await notify(1000);
+  await change('uwb-auto',true);
+  await sustain(1000,5);
+  expect($('uwb-output').textContent).toBe('停止');
+  await sustain(899,5);
+  expect(frames().at(-1)).toEqual([...manualFrame(THERMO.warm,4,false)]);
+  await sustain(900,5);
+  expect(frames().at(-1)).toEqual([...stopFrame(THERMO.warm)]);
+  await sustain(900,5);
+  expect(frames().at(-1)).toEqual([...manualFrame(THERMO.cool,1,false)]);
+  await sustain(1200,5);
+  expect(frames().at(-1)).toEqual([...manualFrame(THERMO.cool,1,false)]);
+  await sustain(1201,5);
+  expect(frames().at(-1)).toEqual([...manualFrame(THERMO.cool,5,false)]);
+  await sustain(1200,5);
+  expect(frames().at(-1)).toEqual([...stopFrame(THERMO.cool)]);
+  await sustain(1200,5);
+  expect(frames().at(-1)).toEqual([...manualFrame(THERMO.warm,1,false)]);
+
   phone.gatt.disconnect();
   await settle();
   expect($('uwb-auto').checked).toBe(false);
